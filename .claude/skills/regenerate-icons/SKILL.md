@@ -1,34 +1,51 @@
 ---
 name: regenerate-icons
-description: Regenerate the Meowdo extension icons (16/32/48/128 px cat-checklist on a blue gradient). Use when the icon design changed, the icons are missing, or after editing icons/gen_icons.py.
+description: Regenerate the Meowdo extension icons (16/32/48/128 px cat-eared checkbox + amber reminder bell on a blue gradient tile) from the vector source icons/icon.svg via the LogoLoom MCP tools. Use when the icon design changed, the icons are missing, or after editing icons/icon.svg or icons/icon16.svg.
 ---
 
 # Regenerate the Meowdo icons
 
-The icons are drawn **procedurally** (no image editor, no dependencies) by a small Python script
-using only the standard library.
+The icon is a **hand-written SVG**: the source of truth is `icons/icon.svg` (512 viewBox). The PNGs
+the manifest references are rendered from it.
 
-## Run it
+## The design (keep to this recipe)
 
-```bash
-python3 icons/gen_icons.py
-```
+- **One bold white hero:** a chunky rounded checkbox that grew two **cat ears**, so it reads as a
+  cat head, with a fat blue **check mark** inside (round caps and joins).
+- **Rich two-stop diagonal gradient** tile: `#4f8ff7` → `#1d3fbf`, as a rounded square
+  (`rx=104` on 512, with a 24px inset).
+- **One warm accent:** an amber **reminder bell** (`#fbbf24`, stroke `#d97706`) worn like a
+  collar bell at the bottom right, with two faint white "ringing" arcs.
+- No fine detail. Everything must still read at 16px.
+- `icons/icon16.svg` is a **simplified 16px variant** (16 viewBox) with a full-bleed tile, the
+  eared checkbox and the check only. The bell would be mush at the toolbar size.
 
-- No third-party dependencies (pure `struct`/`zlib`).
-- Writes `icons/icon16.png`, `icon32.png`, `icon48.png`, `icon128.png` — the exact sizes
-  referenced by `manifest.json` (`action.default_icon` and `icons`).
+## Pipeline: SVG → LogoLoom → PNGs
 
-## Changing the design
+1. **Edit** `icons/icon.svg` (and `icons/icon16.svg` if the hero changed). Preview it in Chrome.
+2. **Optimize:** pass the SVG to `mcp__logoloom__optimize_svg`. Load the tools first with
+   ToolSearch `select:mcp__logoloom__optimize_svg,mcp__logoloom__export_brand_kit`.
+   Keep the readable, commented `icon.svg` in the repo. The optimized output feeds the next step.
+3. **Brand kit:** call `mcp__logoloom__export_brand_kit` with the optimized SVG, `name: "Meowdo"`,
+   brand colors (`primary #2563eb`, `secondary #fbbf24`), and an `outputDir` **outside the repo**
+   (a scratch dir). It writes `icon-{16…1024}.png`, a favicon, OG and social images, mono
+   variants and `BRAND.md`.
+4. **Extension PNGs:**
+   ```bash
+   icons/render_icons.sh <outputDir>/icon-1024.png
+   ```
+   This downscales the 1024px master to `icon128/48/32.png` with `sips -z`, and renders
+   `icon16.svg` with headless Chrome (16× then downscaled) to `icon16.png`. The output sizes are
+   exact, with transparent corners.
+5. Reload the unpacked extension, check the toolbar icon at 16px, and re-run `promo/shoot.sh`.
+   The promo pages use `icons/icon32.png` and `icons/icon128.png`.
 
-Everything is in `icons/gen_icons.py`:
-- **Colors** — the constants at the top (`BLUE`/`BLUE_DK` background gradient, `WHITE` for the
-  ears/tail/checklist, `FAINT` for the inner ear and the unchecked task line).
-- **Shape** — `icon_pixel(nx, ny, tiny)` returns the color for normalized coords (0–1): two cat
-  ears (`in_tri`), a curling tail (`polyline`), and a two-row checklist (boxes + `tick`). The
-  `tiny` branch (16px) collapses to a bold checkmark wearing little ears.
-- `make(n)` rasterizes at size `n` with supersampling onto the rounded-square gradient; `png()`
-  encodes.
+**Fallback without LogoLoom:** `icons/render_icons.sh` with no argument renders `icon.svg` to
+1024px with headless Chrome itself and then does the same downscale. The procedural
+`gen_icons.py` generator was retired when the icon moved to SVG.
 
-After editing, re-run the command and reload the unpacked extension to see the new icons. Keep
-the 128px icon recognizable when scaled to 16px (the toolbar size) — that's why the small size
-drops to just the checkmark + ears.
+## Notes
+
+- `manifest.json` references exactly `icons/icon{16,32,48,128}.png`, and `build.sh` ships only
+  those four. The SVGs and the script are dev-only.
+- Requires macOS `sips` and Google Chrome at the default path.

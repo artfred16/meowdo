@@ -5,6 +5,7 @@
   --text: #1f2430;
   --muted: #6b7280;
   --line: #e5e7eb;
+  --ring: 0 0 0 2px #fff, 0 0 0 4px var(--blue);
 }
 
 * { box-sizing: border-box; }
@@ -39,4 +40,4 @@ body { display: flex; flex-direction: column; }
 .btn.primary:hover { background: var(--blue-dark); }
 .btn.ghost { border: none; color: var(--muted); margin-left: auto; }
 .btn.ghost:hover { color: var(--text); background: #f3f4f6; }
-.btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--blue-soft); }
+.btn:focus-visible { outline: none; box-shadow: var(--ring); }

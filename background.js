@@ -12,9 +12,13 @@
 
 importScripts("store.js");
 
+const REPEAT_LABEL = { daily: "daily", weekdays: "on weekdays", weekly: "weekly" };
+
 const REMIND_PREFIX = "remind:"; // alarm name → "remind:<todoId>"
 const NOTE_PREFIX = "todo:";     // notification id → "todo:<todoId>"
-const SNOOZE_MS = 10 * 60 * 1000;
+// Alarms fire at-or-after their time; this is how early a fire may look relative to the due
+// time we read from storage (clock granularity) before we treat the alarm as stale.
+const EARLY_SLACK_MS = 5000;
 
 // Play the reminder chime via an offscreen document. The worker has no DOM/Web Audio, so it
 // hosts a tiny audio-only page (offscreen.js) and messages it to play. This gives a consistent
@@ -32,8 +36,12 @@ async function chime() {
           justification: "Play a short chime when a task reminder is due."
         });
       }
-      await creatingOffscreen;
-      creatingOffscreen = null;
+      try {
+        await creatingOffscreen;
+      } finally {
+        // Reset even on failure, or one rejected createDocument would silence every later chime.
+        creatingOffscreen = null;
+      }
     }
     await chrome.runtime.sendMessage({ target: "offscreen", cmd: "chime" });
   } catch (e) {
@@ -59,10 +67,47 @@ async function openAlert(id) {
   }
 }
 
-async function reconcile() {
+// Runs are chained, never concurrent: two overlapping runs could each read a different
+// snapshot, and the older one could re-create an alarm the newer one just cleared.
+let reconcileChain = Promise.resolve();
+function reconcile() {
+  reconcileChain = reconcileChain.then(reconcileNow, reconcileNow);
+  return reconcileChain;
+}
+
+async function reconcileNow() {
   const state = await loadState();
   await updateBadge(state);
   await syncAlarms(state);
+  await clearStaleNotifications(state);
+}
+
+// Worker-side read-modify-write of the stored state, serialized so two handlers (an alarm and
+// a button click arriving together) can't each save a stale copy over the other's change.
+let writeChain = Promise.resolve();
+function mutate(fn) {
+  const run = async () => {
+    const state = await loadState();
+    const result = fn(state);
+    if (result !== false) await saveState(state);
+    return { state, result };
+  };
+  const p = writeChain.then(run, run);
+  writeChain = p.catch(() => {});
+  return p;
+}
+
+// A reminder notification uses requireInteraction, so it would otherwise linger after the
+// task was completed or deleted in the popup/alert window — with buttons that act on nothing.
+async function clearStaleNotifications(state) {
+  try {
+    const open = await chrome.notifications.getAll();
+    for (const nid of Object.keys(open || {})) {
+      if (!nid.startsWith(NOTE_PREFIX)) continue;
+      const t = state.todos.find((x) => x.id === nid.slice(NOTE_PREFIX.length));
+      if (!t || t.done) await chrome.notifications.clear(nid);
+    }
+  } catch {}
 }
 
 async function updateBadge(state) {
@@ -79,7 +124,8 @@ async function updateBadge(state) {
 async function syncAlarms(state) {
   const wanted = new Map();
   for (const t of state.todos) {
-    if (!t.done && t.remindAt && !t.notified) wanted.set(REMIND_PREFIX + t.id, t.remindAt);
+    const due = reminderDue(t);
+    if (due) wanted.set(REMIND_PREFIX + t.id, due);
   }
 
   const existing = await chrome.alarms.getAll();
@@ -97,45 +143,59 @@ async function syncAlarms(state) {
   }
 }
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
+async function onAlarm(alarm) {
   if (!alarm.name.startsWith(REMIND_PREFIX)) return;
   const id = alarm.name.slice(REMIND_PREFIX.length);
-  const state = await loadState();
-  const todo = state.todos.find((t) => t.id === id);
-  if (!todo || todo.done || todo.notified) return;
-
-  todo.notified = true;        // mark fired first so a worker restart can't double-notify
-  await saveState(state);      // also triggers reconcile() via storage.onChanged
+  const now = Date.now();
+  let todo = null;
+  const { state, result } = await mutate((s) => {
+    const t = s.todos.find((x) => x.id === id);
+    const due = t ? reminderDue(t) : null;
+    // A stale alarm (reminder cleared, or moved later, before reconcile caught up) must not
+    // fire the old time — the current one is (re)scheduled by reconcile.
+    if (!due || due > now + EARLY_SLACK_MS) return false;
+    fireReminder(t, now);      // mark fired / advance first so a worker restart can't double-notify
+    todo = { ...t };
+    return true;
+  });                          // the save also triggers reconcile() via storage.onChanged
+  if (!result) { reconcile(); return; }
 
   chime();                     // best-effort sound, regardless of the OS notification
   openAlert(id);               // prominent on-screen alert window
 
   const list = state.lists.find((l) => l.id === todo.listId);
+  const where = list ? "Reminder · " + list.name : "Reminder";
   try {
+    // Same id as a previous firing of this task: clear first so a repeating reminder re-alerts.
+    await chrome.notifications.clear(NOTE_PREFIX + id);
     await chrome.notifications.create(NOTE_PREFIX + id, {
       type: "basic",
       iconUrl: chrome.runtime.getURL("icons/icon128.png"),
       title: todo.text,
-      message: list ? "Reminder · " + list.name : "Reminder",
+      message: todo.repeat === "none" ? where : where + " · repeats " + REPEAT_LABEL[todo.repeat],
       priority: 2,
       requireInteraction: true,
       buttons: [{ title: "Mark done" }, { title: "Snooze 10 min" }]
     });
   } catch {}
-});
+}
 
-chrome.notifications.onButtonClicked.addListener(async (nid, btn) => {
+async function onButtonClicked(nid, btn) {
   if (!nid.startsWith(NOTE_PREFIX)) return;
   const id = nid.slice(NOTE_PREFIX.length);
-  const state = await loadState();
-  const t = state.todos.find((x) => x.id === id);
-  if (t) {
-    if (btn === 0) { t.done = true; t.completedAt = Date.now(); }
-    else if (btn === 1) { t.remindAt = Date.now() + SNOOZE_MS; t.notified = false; } // reschedule via reconcile
-    await saveState(state);
-  }
-  chrome.notifications.clear(nid);
-});
+  await mutate((s) => {
+    const t = s.todos.find((x) => x.id === id);
+    if (!t) return false;
+    if (btn === 0) setDone(t, true, Date.now());
+    else if (btn === 1) snoozeTodo(t, Date.now()); // reschedule via reconcile
+    else return false;
+    return true;
+  });
+  try { await chrome.notifications.clear(nid); } catch {}
+}
+
+chrome.alarms.onAlarm.addListener(onAlarm);
+chrome.notifications.onButtonClicked.addListener(onButtonClicked);
 
 chrome.notifications.onClicked.addListener((nid) => {
   if (nid.startsWith(NOTE_PREFIX)) chrome.notifications.clear(nid);

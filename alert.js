@@ -8,7 +8,6 @@
  * worker's storage listener (e.g. Snooze re-arms the alarm).
  * ========================================================== */
 
-const SNOOZE_MS = 10 * 60 * 1000;
 const id = new URLSearchParams(location.search).get("id");
 
 function fmtWhen(ts) {
@@ -37,14 +36,17 @@ async function init() {
   document.getElementById("task").textContent = t.text;
   const bits = [];
   if (list) bits.push(list.name);
-  if (t.remindAt) bits.push(fmtWhen(t.remindAt));
+  // For a repeating task the stored time has already advanced to the next occurrence, so
+  // say how it repeats instead of showing a future time as if it were the one that fired.
+  if (t.repeat !== "none") bits.push("Repeats " + ({ daily: "daily", weekdays: "on weekdays", weekly: "weekly" })[t.repeat]);
+  else if (t.remindAt) bits.push(fmtWhen(t.remindAt));
   document.getElementById("meta").textContent = bits.join(" · ");
   document.title = "Reminder · " + t.text;
 
   document.getElementById("done").addEventListener("click", () =>
-    update((x) => { x.done = true; x.completedAt = Date.now(); }));
+    update((x) => setDone(x, true, Date.now())));
   document.getElementById("snooze").addEventListener("click", () =>
-    update((x) => { x.remindAt = Date.now() + SNOOZE_MS; x.notified = false; }));
+    update((x) => snoozeTodo(x, Date.now())));
   document.getElementById("dismiss").addEventListener("click", () => window.close());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.close(); });
   document.getElementById("done").focus();

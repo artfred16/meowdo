@@ -57,6 +57,7 @@ SEE WHAT'S LEFT
 REMINDERS (optional)
 • Give any task a time: In 30 minutes, 1 hour, 2 hours, This evening, Tomorrow — or a custom date/time
 • When it's due you get a system notification, a prominent on-screen alert window, and a chime
+• Repeat any reminder every day, on weekdays, or every week. Checked-off tasks come back on schedule
 • Mark done or Snooze 10 minutes right from the alert
 • Reminders fire even if the browser was closed when they came due
 
@@ -70,7 +71,8 @@ PRIVATE BY DESIGN
 1. The popup with a few tasks across lists (badge showing the count).
 2. The reminder dropdown open (presets + Custom…), with the "→ time" hint.
 3. The on-screen reminder alert window (Mark done / Snooze).
-4. Filters (All / Active / Done) with some completed tasks struck through.
+4. Lists + filters (All / Active / Done) with some completed tasks struck through.
+5. Repeating reminders: the Repeat picker (Every day / Weekdays / Every week) and ↻ chips.
 
 **Small promo tile** (440×280, optional) and **Marquee** (1400×560, optional): the icon + the summary line.
 
@@ -178,4 +180,4 @@ No
 | Permission justifications | one per permission | ✓ (4) |
 | Privacy policy URL | required | ✓ published (gist) |
 | Visibility / Pricing / Regions | required | Public / Free / All |
-| Package (.zip) | ≤ allowed size | `dist/meowdo-v1.0.1.zip` |
+| Package (.zip) | ≤ allowed size | `dist/meowdo-v1.1.0.zip` |

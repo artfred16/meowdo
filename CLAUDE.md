@@ -14,45 +14,58 @@ organize them into lists, see how many are left on the badge, and get optional r
 - **No runtime network access of any kind.** Tasks live in `chrome.storage.local` on the
   device; nothing is fetched or sent. This is a hard invariant — see
   [Invariants](#invariants--do-not-break).
-- `node` is used *only* by `build.sh` (to read `name`/`version` from `manifest.json`).
-  `python3` powers the icon tooling. Neither is a runtime dependency.
-- There is **no test suite** — verify changes manually (see `GUIDELINES.md`).
-- Current version: `manifest.json` → `version` (currently `1.0.0`).
+- `node` is dev tooling only: `build.sh` reads `name`/`version` with it, and it runs the tests.
+  The icon PNGs are rendered with headless Chrome + `sips`. None of this is a runtime dependency.
+- **Tests:** `node --test test/*.test.js` (Node's built-in runner, no `npm install`) runs the
+  real `store.js` / `background.js` against an in-memory `chrome.*` stub (`test/chrome-stub.js`).
+  `node test/e2e-popup.mjs` loads the unpacked extension in headless Chrome (throwaway profile,
+  loaded via CDP `Extensions.loadUnpacked`, because branded Chrome ignores `--load-extension`),
+  drives `popup.html`, and fails on any console error. Still do the manual checks in `GUIDELINES.md`.
+- Current version: `manifest.json` → `version` (currently `1.1.0`).
 
 ## Commands
 
 | Task | Command | Output |
 | --- | --- | --- |
 | Package the Web Store zip | `./build.sh` | `dist/meowdo-v<version>.zip` |
-| Regenerate icons | `python3 icons/gen_icons.py` | `icons/icon{16,32,48,128}.png` |
+| Unit tests | `node --test test/*.test.js` | TAP summary |
+| Popup smoke test (headless Chrome) | `node test/e2e-popup.mjs [shot.png]` | pass/fail (+ screenshot) |
+| Regenerate icons | `icons/render_icons.sh [icon-1024.png]` (see the `regenerate-icons` skill) | `icons/icon{16,32,48,128}.png` |
+| Store screenshots / tiles | `promo/shoot.sh` | `dist/promo/*.png` |
 
 ## Architecture / file map
 
 | File | Role | Key symbols |
 | --- | --- | --- |
 | `manifest.json` | MV3 manifest: name, the four permissions (`storage`, `alarms`, `notifications`, `offscreen`), `action` popup, `background` service worker. | — |
-| `store.js` | **Shared model + storage.** DOM-free; loaded by both the popup (`<script>`) and the worker (`importScripts`). One storage key; every read is normalized. | `STORE_KEY`, `normalize`, `loadState`, `saveState`, `uid`, `activeCount` |
+| `store.js` | **Shared model + storage + reminder rules.** DOM-free; loaded by the popup, the alert window (`<script>`) and the worker (`importScripts`). One storage key; every read is normalized. The pure reminder helpers decide when a task fires and what firing/snoozing/completing does. | `STORE_KEY`, `normalize`, `loadState`, `saveState`, `uid`, `activeCount`, `REPEATS`, `SNOOZE_MS`, `reminderDue`, `fireReminder`, `snoozeTodo`, `setDone`, `nextOccurrence`, `alignToRepeat` |
 | `popup.html/.css/.js` | **The surface.** Add/edit/complete/delete tasks, list switcher, filters, inline reminder editor (preset dropdown + Custom date/time). Mutates `state` and saves; never touches alarms/notifications. | `render`, `commit`, `renderTodo`, `renderRemindEditor`, `REMIND_PRESETS`, `renderToolbar` |
-| `background.js` | **Service worker.** Reconciles side effects from storage: the toolbar **badge** and a `chrome.alarms` entry per pending reminder → `chrome.notifications` + a chime + an alert window. | `reconcile`, `updateBadge`, `syncAlarms`, `onAlarm`, `chime`, `openAlert`, `onButtonClicked` |
+| `background.js` | **Service worker.** Reconciles side effects from storage: the toolbar **badge**, a `chrome.alarms` entry per pending reminder → `chrome.notifications` + a chime + an alert window, and clearing notifications of tasks that were completed elsewhere. Reconciles and its own writes are each serialized. | `reconcile`, `mutate`, `updateBadge`, `syncAlarms`, `clearStaleNotifications`, `onAlarm`, `chime`, `openAlert`, `onButtonClicked` |
 | `offscreen.html/.js` | **Audio-only offscreen document.** Synthesizes the reminder chime with the Web Audio API (no file shipped). The worker can't play sound itself, so it creates this and messages it. | `playChime` |
 | `alert.html/.css/.js` | **On-screen reminder alert.** A small focused popup window (`chrome.windows.create`, type `popup`) the worker opens when a reminder is due; Mark done / Snooze / Dismiss. Loads `store.js`. | `update`, `init` |
-| `icons/gen_icons.py` | Dependency-free generator for the blue checklist icon. | `icon_pixel`, `tick`, `make`, `png` |
+| `icons/icon.svg`, `icon16.svg`, `render_icons.sh` | Vector icon source (cat-eared checkbox + amber bell) and its simplified 16px variant; the script renders the four PNGs (see `regenerate-icons`). | — |
+| `test/` | `chrome-stub.js` (in-memory `chrome.*` + vm loader), `*.test.js` (unit/regression), `e2e-popup.mjs` (headless Chrome). Dev-only, not shipped. | `makeChrome`, `loadScripts`, `settle` |
 | `build.sh` | Packages a whitelisted Web Store zip (manifest at root). | — |
 
 ## The data flow (the most important behavior)
 
 There is exactly **one source of truth**: the object under `chrome.storage.local["tally"]`,
 shaped `{ lists: [{id,name}], todos: [{id,text,done,listId,createdAt,completedAt,remindAt,
-notified}], settings: {activeListId, filter} }`. `normalize()` in `store.js` coerces whatever
+notified,repeat,snoozeUntil}], settings: {activeListId, filter} }`. `repeat` is one of
+`REPEATS` (`"none"`, `"daily"`, `"weekdays"`, `"weekly"`); `snoozeUntil` is a one-time snooze of
+a *repeating* reminder (one-offs just move `remindAt`). `normalize()` in `store.js` coerces whatever
 is read into this shape, so the rest of the code never guards against partial/legacy data.
 
 1. **Popup writes data only.** Every change goes through `commit(mut)` → mutate `state` →
    `saveState`. The popup has no knowledge of alarms or the badge.
 2. **The worker reacts to storage.** `chrome.storage.onChanged` → `reconcile()` →
    `updateBadge()` (count of `!done`) + `syncAlarms()` (one alarm named `remind:<id>` per task
-   that is `!done && remindAt && !notified`; stale alarms cleared).
-3. **A reminder fires** → `onAlarm` marks the task `notified` (so a worker restart can't
-   double-fire), saves, then raises **three cues**: a **chime** (offscreen document), an
+   whose `reminderDue(t)` is non-null, at that time; stale alarms cleared). Runs are chained, so
+   an older snapshot can never re-create an alarm that a newer one cleared.
+3. **A reminder fires** → `onAlarm` re-reads the task and **ignores the alarm if it's stale**
+   (reminder cleared or moved later). Otherwise `fireReminder()` marks a one-off `notified`, or
+   advances a repeating one to `nextOccurrence()` and reopens the task, so a worker restart can't
+   double-fire. It saves, then raises **three cues**: a **chime** (offscreen document), an
    on-screen **alert window** (`openAlert` → `chrome.windows.create`), and a **notification**
    with **Mark done** / **Snooze 10 min** buttons. The notification buttons and the alert
    window's buttons both just mutate storage (done / snooze), which re-reconciles. Chime and
@@ -74,8 +87,10 @@ while Chrome was closed is delivered on the next startup (`onStartup` → `recon
    the two will drift.
 3. **Every read goes through `normalize()`.** Don't consume raw `storage.get` results — shape
    guarantees (valid `listId`, boolean `done`, numeric-or-null `remindAt`) come from there.
-4. **`notified` gates re-notification.** A fired reminder sets `notified = true`; changing the
-   time resets it to `false`. Don't schedule an alarm for a task that is `done` or `notified`.
+4. **`notified` gates re-notification.** A fired one-off reminder sets `notified = true`, and
+   changing the time resets it to `false`. A repeating reminder instead advances `remindAt` past
+   now. `reminderDue()` is the single rule for what gets an alarm: never `notified`, and never
+   `done` unless it repeats. Don't re-derive it elsewhere.
 5. **Permissions are minimal** (`storage`, `alarms`, `notifications`, `offscreen`). Each is
    justified in the Web Store listing; adding one means new review — don't add casually. The
    `offscreen` document is **audio playback only** (the synthesized chime) — it makes no network
@@ -91,7 +106,8 @@ If a change would touch any of these, call it out explicitly rather than landing
 - **`LICENSE`** — proprietary; published for viewing/portfolio only.
 - Project skills live in `.claude/skills/` (each is a `SKILL.md`):
   - **`package-extension`** — run `build.sh` to produce the Web Store zip.
-  - **`regenerate-icons`** — regenerate the cat-checklist icon from `icons/gen_icons.py`.
+  - **`regenerate-icons`**: rebuild the icon PNGs from `icons/icon.svg` (LogoLoom
+    `optimize_svg` → `export_brand_kit` → `icons/render_icons.sh`).
   - **`cut-release`** — bump version → write `docs/releases/v<version>.md` → build → tag →
     publish a GitHub release.
 
@@ -111,7 +127,15 @@ set via `textContent` (never `innerHTML`), and match the surrounding comment den
   `new Date(value).getTime()` parses it back. `min` is set to "now" so past times can't be
   picked in the UI (overdue reminders still fire via alarm). The reminder editor is a **preset
   dropdown** (`REMIND_PRESETS`) plus a `Custom…` option that reveals the date/time input;
-  `resolvedTs()` computes the chosen time and a live "→ time" hint shows what it resolves to.
+  `resolvedTs()` computes the chosen time (a weekdays repeat pushes a weekend pick to Monday via
+  `alignToRepeat`) and a live "→ time" hint shows what it resolves to. A **Repeat** select sits
+  under it.
+- **Shared-scope name clashes.** Because `store.js` shares one global lexical scope with
+  `popup.js`/`alert.js`/`background.js`, re-declaring one of its `const`s (e.g. `SNOOZE_MS`) in
+  another script is a load-time `SyntaxError`. Use the shared one.
+- **Focus survives re-render.** Interactive controls carry a stable `data-focus` key; `render()`
+  refocuses the matching control after rebuilding, so keyboard users don't lose their place. Give
+  new controls a key.
 - **The chime needs an offscreen document.** A service worker has no DOM/Web Audio, so `chime()`
   creates `offscreen.html` (reason `AUDIO_PLAYBACK`) and messages it to play. A promise lock
   (`creatingOffscreen`) stops concurrent alarms double-creating it; the message is sent only

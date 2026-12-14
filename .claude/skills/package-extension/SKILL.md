@@ -16,10 +16,10 @@ zip root.
 
 - Requires `node` on PATH (reads `name` + `version` from `manifest.json`).
 - Output: `dist/<name>-v<version>.zip`, where `<name>` is the slugified manifest `name`
-  (e.g. `dist/meowdo-v1.0.0.zip`).
+  (e.g. `dist/meowdo-v1.1.0.zip`).
 - The script **whitelists** the shipping files — `manifest.json`, `background.js`, `store.js`,
   `popup.*`, `offscreen.*`, `alert.*`, `icons/icon*.png`. Dev/build files (`build.sh`,
-  `icons/gen_icons.py`, `README.md`, the `docs/` folder, etc.) are excluded.
+  `icons/*.svg`, `icons/render_icons.sh`, `test/`, `README.md`, the `docs/` folder, etc.) are excluded.
 - It fails loudly if any required whitelisted file is missing.
 
 ## After building

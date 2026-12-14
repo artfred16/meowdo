@@ -50,7 +50,11 @@ invariants, see `CLAUDE.md`; for the user-facing overview, `README.md`.
 ## Adding a feature
 
 - **A new per-task field** → add it to the object built in `addTodo` *and* to `normalize()` in
-  `store.js` (with a default), so old stored tasks stay valid. Render it in `renderTodo`.
+  `store.js` (with a default), so old stored tasks stay valid. Render it in `renderTodo`. Add a
+  `normalize` case to `test/store.test.js`.
+- **Reminder behavior** → change the pure helpers in `store.js` (`reminderDue`, `fireReminder`,
+  `snoozeTodo`, `setDone`, `nextOccurrence`) rather than the call sites, and cover the change in
+  `test/store.test.js` / `test/background.test.js`.
 - **A new task action** → add a `row-btn` in `renderTodo`, a mutation that goes through
   `commit`, and (if it affects reminders/the count) nothing else — the worker reconciles.
 - **A new reminder preset** → add a `[key, label, fn]` entry to the `REMIND_PRESETS` array; `fn`
@@ -60,9 +64,21 @@ invariants, see `CLAUDE.md`; for the user-facing overview, `README.md`.
   `s.todos` / `s.settings.activeListId` together so no task is orphaned to a missing list
   (`normalize()` will re-home any that are, but don't rely on it as the primary path).
 
+## Automated tests
+
+```bash
+node --test test/*.test.js     # unit + regression: store.js rules and the service worker
+node test/e2e-popup.mjs        # headless Chrome: loads the extension, drives popup.html
+for f in *.js test/*.js; do node --check "$f"; done
+```
+
+No dependencies. The unit tests run the real source files in a `vm` context with an in-memory
+`chrome.*` stub (`test/chrome-stub.js`). Add a regression test with every bug fix.
+
 ## Manual test checklist
 
-There is no automated test suite. After a change, load the unpacked extension
+The automated tests don't cover real notifications, the chime or the alert window. After a
+change, also load the unpacked extension
 (`chrome://extensions` → Developer mode → Load unpacked → this folder) and verify:
 
 1. **Add / complete / delete** — type a task + Enter (badge count goes up); click the circle to
@@ -80,15 +96,22 @@ There is no automated test suite. After a change, load the unpacked extension
    Pick **Custom…** ~1 min out and confirm all three cues fire: the **notification** (with **Mark
    done** / **Snooze 10 min**), the on-screen **alert window**, and the **chime**. Check that the
    buttons on *both* the notification and the alert window do what they say (badge/chip update
-   after). Snooze should re-open the alert ~10 min later.
+   after). Snooze should re-open the alert ~10 min later. Set **Repeat → Every day** on a Custom
+   time ~1 min out: after it fires, the chip shows tomorrow's time with ↻, and checking the task
+   off doesn't stop it from coming back.
 6. **Persistence** — reopen the popup and reload the extension; tasks, lists, and reminders
    survive. A reminder set for a past minute (e.g. via DevTools) fires on the next worker start.
 7. **Privacy** — with DevTools open on the popup and the service worker, confirm **no network
    requests** are made.
+8. **Keyboard**: Tab through the popup; every control shows a focus ring, Enter on a task opens
+   the editor, Esc closes editors and the ⋯ menu, and focus stays put after you complete a task.
 
 ## Tooling
 
-- **Icons** — procedurally generated; edit `icons/gen_icons.py` and re-run it.
+- **Icons**: edit the vector source `icons/icon.svg` (and `icons/icon16.svg`), then follow the
+  `regenerate-icons` skill (LogoLoom → `icons/render_icons.sh`).
+- **Store screenshots**: `promo/*.html` mock the popup with the real `popup.css`; render them
+  with `promo/shoot.sh` to `dist/promo/`.
 - **Packaging** — `build.sh` produces the whitelisted Web Store zip.
 
 ## Releasing

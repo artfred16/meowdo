@@ -24,6 +24,7 @@ const SVG = {
   kebab: '<svg viewBox="0 0 24 24" class="ico"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="2.6"/></svg>',
   check: '<svg viewBox="0 0 24 24" class="ico"><path d="M5 13l4 4 10-10"/></svg>',
   bell: '<svg viewBox="0 0 24 24" class="ico"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9M9.5 19a2.5 2.5 0 0 0 5 0"/></svg>',
+  repeat: '<svg viewBox="0 0 24 24" class="ico"><path d="M17 3l3 3-3 3M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20M7 21l-3-3 3-3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4"/></svg>',
   trash: '<svg viewBox="0 0 24 24" class="ico"><path d="M4 7h16M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12M10 11v6M14 11v6"/></svg>'
 };
 
@@ -92,15 +93,18 @@ function addTodo(text) {
   commit((s) => {
     s.todos.push({
       id: uid(), text, done: false, listId: lid,
-      createdAt: Date.now(), completedAt: null, remindAt: null, notified: false
+      createdAt: Date.now(), completedAt: null, remindAt: null, notified: false,
+      repeat: "none", snoozeUntil: null
     });
+    // A new task is active, so under the "Done" filter it would vanish the moment it's added.
+    if (s.settings.filter === "done") s.settings.filter = "all";
   });
 }
 
 function toggleDone(id) {
   commit((s) => {
     const t = s.todos.find((x) => x.id === id);
-    if (t) { t.done = !t.done; t.completedAt = t.done ? Date.now() : null; }
+    if (t) setDone(t, !t.done, Date.now());
   });
 }
 
@@ -121,11 +125,11 @@ function deleteTodo(id) {
   commit((s) => { s.todos = s.todos.filter((t) => t.id !== id); });
 }
 
-function setReminder(id, ts) {
+function setReminder(id, ts, repeat = "none") {
   remindId = null;
   commit((s) => {
     const t = s.todos.find((x) => x.id === id);
-    if (t) { t.remindAt = ts; t.notified = false; }
+    if (t) { t.remindAt = ts; t.repeat = repeat; t.notified = false; t.snoozeUntil = null; }
   });
 }
 
@@ -133,7 +137,7 @@ function clearReminder(id) {
   remindId = null;
   commit((s) => {
     const t = s.todos.find((x) => x.id === id);
-    if (t) { t.remindAt = null; t.notified = false; }
+    if (t) { t.remindAt = null; t.repeat = "none"; t.notified = false; t.snoozeUntil = null; }
   });
 }
 
@@ -178,12 +182,21 @@ function deleteCurrentList() {
 
 /* ---------- rendering ---------- */
 
+// Every render rebuilds the controls, which would drop keyboard focus to <body> after each
+// action. Controls carry a stable `data-focus` key; refocus the matching one afterwards.
 function render() {
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? active.dataset.focus : null;
   renderSubtitle();
   renderToolbar();
   renderFilters();
   renderList();
   renderFooter();
+  const now = document.activeElement;
+  if (focusKey && (!now || now === document.body || !now.isConnected)) {
+    const el = document.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
+    (el || $("#add-input")).focus(); // fallback when the control is gone (e.g. task deleted)
+  }
 }
 
 function renderSubtitle() {
@@ -211,6 +224,7 @@ function renderToolbar() {
       const l = state.lists.find((x) => x.id === state.settings.activeListId);
       input.value = l ? l.name : "";
     }
+    input.dataset.focus = "list-select";
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") saveListName(input.value);
       else if (e.key === "Escape") { listMode = null; render(); }
@@ -226,6 +240,8 @@ function renderToolbar() {
   // List dropdown.
   const select = document.createElement("select");
   select.className = "list-select";
+  select.dataset.focus = "list-select";
+  select.setAttribute("aria-label", "List");
   for (const l of state.lists) {
     const left = state.todos.filter((t) => t.listId === l.id && !t.done).length;
     select.append(option(l.id, left ? `${l.name} · ${left}` : l.name));
@@ -238,7 +254,11 @@ function renderToolbar() {
   select.addEventListener("change", () => selectList(select.value));
 
   const add = iconButton(SVG.plus, "New list", () => { listMode = "add"; menuOpen = false; render(); });
+  add.dataset.focus = "list-add";
   const kebab = iconButton(SVG.kebab, "List options", () => { menuOpen = !menuOpen; confirmDeleteList = false; render(); });
+  kebab.dataset.focus = "list-menu";
+  kebab.setAttribute("aria-haspopup", "menu");
+  kebab.setAttribute("aria-expanded", String(menuOpen));
 
   bar.append(select, add, kebab);
 
@@ -254,12 +274,14 @@ function renderListMenu() {
   const rename = document.createElement("button");
   rename.type = "button";
   rename.textContent = "Rename list";
+  rename.dataset.focus = "menu-rename";
   rename.disabled = isAll;
   rename.addEventListener("click", () => { listMode = "rename"; menuOpen = false; render(); });
 
   const del = document.createElement("button");
   del.type = "button";
   del.className = "danger";
+  del.dataset.focus = "menu-delete";
   del.disabled = isAll || onlyList;
   const count = scopeTodos().length;
   del.textContent = confirmDeleteList
@@ -287,6 +309,8 @@ function renderFilters() {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "filter" + (state.settings.filter === key ? " active" : "");
+    b.dataset.focus = "filter:" + key;
+    b.setAttribute("aria-pressed", String(state.settings.filter === key));
     b.innerHTML = `${label} <span class="n">${counts[key]}</span>`;
     b.addEventListener("click", () => setFilter(key));
     box.append(b);
@@ -326,6 +350,7 @@ function renderTodo(t) {
   check.type = "button";
   check.className = "check";
   check.setAttribute("aria-label", t.done ? "Mark not done" : "Mark done");
+  check.dataset.focus = "check:" + t.id;
   check.innerHTML = t.done ? SVG.check : "";
   check.addEventListener("click", () => toggleDone(t.id));
 
@@ -333,6 +358,8 @@ function renderTodo(t) {
   if (editId === t.id) {
     textEl = document.createElement("input");
     textEl.className = "todo-edit";
+    textEl.dataset.focus = "text:" + t.id;
+    textEl.setAttribute("aria-label", "Edit task");
     textEl.value = t.text;
     textEl.maxLength = 500;
     textEl.addEventListener("keydown", (e) => {
@@ -346,7 +373,15 @@ function renderTodo(t) {
     textEl.className = "todo-text";
     textEl.textContent = t.text;
     textEl.title = "Click to edit";
-    textEl.addEventListener("click", () => { editId = t.id; remindId = null; render(); });
+    // Focusable + Enter/Space, so editing isn't mouse-only.
+    textEl.tabIndex = 0;
+    textEl.setAttribute("role", "button");
+    textEl.dataset.focus = "text:" + t.id;
+    const startEdit = () => { editId = t.id; remindId = null; render(); };
+    textEl.addEventListener("click", startEdit);
+    textEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startEdit(); }
+    });
   }
 
   const actions = document.createElement("div");
@@ -358,8 +393,12 @@ function renderTodo(t) {
     chip.type = "button";
     const overdue = !t.done && t.remindAt <= Date.now();
     chip.className = "remind-chip" + (overdue ? " overdue" : "");
-    chip.innerHTML = SVG.bell + `<span>${fmtRemind(t.remindAt)}</span>`;
-    chip.title = "Edit reminder";
+    const repeats = t.repeat !== "none";
+    chip.className += repeats ? " repeats" : "";
+    chip.innerHTML = SVG.bell + `<span>${fmtRemind(t.remindAt)}</span>` + (repeats ? SVG.repeat : "");
+    chip.title = repeats ? `Edit reminder (repeats ${REPEAT_LABELS[t.repeat].toLowerCase()})` : "Edit reminder";
+    chip.setAttribute("aria-label", `${chip.title}: ${fmtRemind(t.remindAt)}`);
+    chip.dataset.focus = "remind:" + t.id;
     chip.addEventListener("click", () => { remindId = remindId === t.id ? null : t.id; editId = null; render(); });
     actions.append(chip);
   } else {
@@ -369,6 +408,7 @@ function renderTodo(t) {
     bell.innerHTML = SVG.bell;
     bell.title = "Set a reminder";
     bell.setAttribute("aria-label", "Set a reminder");
+    bell.dataset.focus = "remind:" + t.id;
     bell.addEventListener("click", () => { remindId = remindId === t.id ? null : t.id; editId = null; render(); });
     actions.append(bell);
   }
@@ -379,6 +419,7 @@ function renderTodo(t) {
   del.innerHTML = SVG.trash;
   del.title = "Delete task";
   del.setAttribute("aria-label", "Delete task");
+  del.dataset.focus = "del:" + t.id;
   del.addEventListener("click", () => deleteTodo(t.id));
   actions.append(del);
 
@@ -400,6 +441,8 @@ const REMIND_PRESETS = [
   ["custom", "Custom…", null]
 ];
 
+const REPEAT_LABELS = { none: "Doesn't repeat", daily: "Every day", weekdays: "Weekdays", weekly: "Every week" };
+
 function renderRemindEditor(t) {
   const box = document.createElement("div");
   box.className = "remind-editor";
@@ -416,6 +459,12 @@ function renderRemindEditor(t) {
   const editingExisting = !!(t.remindAt && t.remindAt > Date.now());
   select.value = editingExisting ? "custom" : "30m";
 
+  const repeatSel = document.createElement("select");
+  repeatSel.className = "remind-select remind-repeat";
+  repeatSel.setAttribute("aria-label", "Repeat");
+  for (const r of REPEATS) repeatSel.append(option(r, REPEAT_LABELS[r]));
+  repeatSel.value = t.repeat;
+
   const when = document.createElement("span");
   when.className = "remind-when";
 
@@ -425,17 +474,22 @@ function renderRemindEditor(t) {
   input.required = true;                  // so an empty custom value is caught on Save
   input.min = toLocalInput(Date.now());   // and a past time is a range underflow
   input.value = toLocalInput(editingExisting ? t.remindAt : presetIn1h());
+  // Escape/close from anywhere in the editor returns focus to the row's bell/chip.
+  select.dataset.focus = input.dataset.focus = repeatSel.dataset.focus = "remind:" + t.id;
 
   const presetFn = (key) => (REMIND_PRESETS.find((p) => p[0] === key) || [])[2];
 
   // The timestamp the current selection resolves to (null if the custom field is empty/invalid).
   function resolvedTs() {
+    let ts = null;
     if (select.value === "custom") {
-      const ts = new Date(input.value).getTime();
-      return isNaN(ts) ? null : ts;
+      ts = new Date(input.value).getTime();
+      if (isNaN(ts)) return null;
+    } else {
+      const fn = presetFn(select.value);
+      ts = fn ? fn() : null;
     }
-    const fn = presetFn(select.value);
-    return fn ? fn() : null;
+    return ts === null ? null : alignToRepeat(ts, repeatSel.value);
   }
 
   function sync() {
@@ -450,6 +504,7 @@ function renderRemindEditor(t) {
     if (select.value === "custom") requestAnimationFrame(() => input.focus());
   });
   input.addEventListener("input", sync);
+  repeatSel.addEventListener("change", sync);
 
   const actions = document.createElement("div");
   actions.className = "remind-actions";
@@ -458,18 +513,20 @@ function renderRemindEditor(t) {
   save.type = "button";
   save.className = "btn primary";
   save.textContent = "Save";
+  save.dataset.focus = "remind:" + t.id; // after closing, focus returns to the row's bell/chip
   save.addEventListener("click", () => {
     // For a custom time, let the native datetime-local validation (required + min) surface an
     // empty or past value as a clear message, instead of Save silently doing nothing.
     if (select.value === "custom" && !input.reportValidity()) return;
     const ts = resolvedTs();
-    if (ts !== null) setReminder(t.id, ts);
+    if (ts !== null) setReminder(t.id, ts, repeatSel.value);
   });
 
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "btn ghost";
   cancel.textContent = "Cancel";
+  cancel.dataset.focus = "remind:" + t.id;
   cancel.addEventListener("click", () => { remindId = null; render(); });
 
   actions.append(save);
@@ -478,6 +535,7 @@ function renderRemindEditor(t) {
     clear.type = "button";
     clear.className = "btn";
     clear.textContent = "Clear";
+    clear.dataset.focus = "remind:" + t.id;
     clear.addEventListener("click", () => clearReminder(t.id));
     actions.append(clear);
   }
@@ -486,7 +544,10 @@ function renderRemindEditor(t) {
   actions.append(spacer, cancel);
 
   row.append(select, when);
-  box.append(row, input, actions);
+  box.append(row, input, repeatSel, actions);
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); remindId = null; render(); }
+  });
   sync();
   return box;
 }
@@ -536,6 +597,15 @@ $("#add-form").addEventListener("submit", (e) => {
 });
 
 $("#clear-done").addEventListener("click", clearDone);
+
+// Escape closes the list menu (focus returns to the ⋯ button via render's data-focus restore).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !menuOpen) return;
+  e.preventDefault();
+  menuOpen = false; confirmDeleteList = false;
+  $('[data-focus="list-menu"]').focus();
+  render();
+});
 
 // Close the list menu when clicking anywhere outside it.
 document.addEventListener("click", (e) => {

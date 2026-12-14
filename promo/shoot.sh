@@ -30,6 +30,7 @@ shoot() {  # <html> <width> <height> <out-name>
 shoot promo/01-overview.html  1280 800 screenshot-01.png
 shoot promo/02-reminders.html 1280 800 screenshot-02.png
 shoot promo/03-organize.html  1280 800 screenshot-03.png
+shoot promo/04-repeat.html    1280 800 screenshot-04.png
 
 # Promo tiles
 shoot promo/tile-small.html    440 280 tile-small-440x280.png

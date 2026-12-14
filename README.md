@@ -24,6 +24,12 @@ your device.
   live hint shows when it'll fire. When it's due you get **three cues**: a system notification
   (with **Mark done** / **Snooze 10 min**), a prominent **on-screen alert window**, and a
   built-in **chime** that sounds the same on Windows, Linux, and macOS.
+- **Repeating reminders**: set any reminder to repeat **every day**, on **weekdays**, or **every
+  week**. Each time it fires, the next one is scheduled at the same local time (DST-safe), and a
+  task you already checked off comes back to your list. The reminder chip shows a ↻. Snoozing a
+  repeating reminder only delays that one occurrence; the schedule doesn't drift.
+- **Keyboard-friendly**: every control is reachable with Tab and has a visible focus ring.
+  Press Enter on a task to edit it, and Esc closes editors and the list menu.
 - **Private by design** — no network calls, no analytics, no remote code. Tasks live in
   `chrome.storage.local` on this device only.
 
@@ -36,7 +42,7 @@ your device.
 | `background.js` | **Service worker.** Watches storage and produces the side effects: the toolbar **badge** (count of what's left) and reminder **alarms → notification + chime**. |
 | `offscreen.html/.js` | **Audio-only document** that synthesizes the reminder chime with the Web Audio API (no file shipped). The worker can't play sound itself, so it spins this up. |
 | `alert.html/.css/.js` | The **on-screen reminder alert** — a small focused popup window the worker opens when a reminder is due (Mark done / Snooze / Dismiss). |
-| `icons/` | Procedurally generated cat-checklist icon (dependency-free Python). |
+| `icons/` | The cat-eared checkbox icon: vector source `icon.svg` (+ a simplified `icon16.svg`), rendered to PNGs via LogoLoom + `render_icons.sh`. |
 
 The popup never touches alarms or notifications directly — it just saves tasks. The service
 worker reconciles a `chrome.alarms` entry for every task that has a pending reminder and, when
@@ -56,7 +62,7 @@ delivered the next time it starts.
 1. Click the toolbar icon.
 2. Type a task and press **Enter** (it lands in the current list).
 3. Click the **circle** to complete it, the **text** to edit it, or the **bell** to set a
-   reminder (pick a preset or an exact time → **Save**).
+   reminder (pick a preset or an exact time, optionally a **repeat**, then **Save**).
 4. Use the **list dropdown** to organize tasks into lists; **＋** adds a list, **⋯** renames or
    deletes one.
 5. Filter with **All / Active / Done**, and **Clear completed** to tidy up.
@@ -86,7 +92,9 @@ Common tasks — each is also a Claude Code skill under `.claude/skills/`:
 | Task | Command | Output |
 | --- | --- | --- |
 | Package the Web Store zip | `./build.sh` | `dist/meowdo-v<version>.zip` |
-| Regenerate the icon (dependency-free) | `python3 icons/gen_icons.py` | `icons/icon*.png` |
+| Run the unit tests (no dependencies) | `node --test test/*.test.js` | pass/fail |
+| Run the headless-Chrome popup smoke test | `node test/e2e-popup.mjs` | pass/fail |
+| Regenerate the icon PNGs from `icons/icon.svg` | `icons/render_icons.sh [icon-1024.png]` | `icons/icon*.png` |
 
 To cut a release (the `cut-release` skill): bump `version` in `manifest.json`, write
 `docs/releases/v<version>.md`, run `./build.sh`, tag `v<version>`, and `gh release create` with
