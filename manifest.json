@@ -4,7 +4,7 @@
   "version": "1.1.0",
   "description": "A fast, private to-do list — organize into lists, see what's left, and get optional reminders. All on your device.",
   "author": "artfred16",
-  "homepage_url": "https://artfred16.github.io",
+  "homepage_url": "https://artfred16.github.io/releases/meowdo/",
   "permissions": [
     "storage",
     "alarms",
