@@ -45,6 +45,7 @@ organize them into lists, see how many are left on the badge, and get optional r
 | `alert.html/.css/.js` | **On-screen reminder alert.** A small focused popup window (`chrome.windows.create`, type `popup`) the worker opens when a reminder is due; Mark done / Snooze / Dismiss. Loads `store.js`. | `update`, `init` |
 | `icons/icon.svg`, `icon16.svg`, `render_icons.sh` | Vector icon source (cat-eared checkbox + amber bell) and its simplified 16px variant; the script renders the four PNGs (see `regenerate-icons`). | — |
 | `test/` | `chrome-stub.js` (in-memory `chrome.*` + vm loader), `*.test.js` (unit/regression), `e2e-popup.mjs` (headless Chrome). Dev-only, not shipped. | `makeChrome`, `loadScripts`, `settle` |
+| `about.html/.css/.js` | **About page**, opened in a tab from the popup footer: icon, tagline, version (from the manifest), Buy me a coffee, releases page, portfolio. Static links only. | — |
 | `build.sh` | Packages a whitelisted Web Store zip (manifest at root). | — |
 
 ## The data flow (the most important behavior)
