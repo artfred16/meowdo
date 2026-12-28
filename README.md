@@ -1,13 +1,20 @@
-# Meowdo ✅
+<img src="icons/icon128.png" width="96" height="96" alt="Meowdo icon">
 
-*A fast, private to-do list that lives in your browser toolbar.*
+# Meowdo
 
-A Chrome extension (Manifest V3) that keeps your tasks one click away: **organize** them into
-lists, **see what's left** at a glance (right on the toolbar badge), and get an **optional
-reminder** when something's due. No account, no sync server, no tracking — everything stays on
-your device.
+**Your to-dos, one click away.**
 
-![icon](icons/icon128.png)
+A to-do list that lives in your browser toolbar. Sort tasks into lists, see how many are left on the badge, and get reminders that can repeat. No account and no tracking: your tasks stay on your device.
+
+**[Add to Chrome](https://chromewebstore.google.com/detail/meowdo/bhoaeifoimadipicbhhlicognnfiecmh)** (also for Edge and Brave) · [Download page and install guide](https://artfred16.github.io/releases/meowdo/) · [Buy me a coffee](https://buymeacoffee.com/artfred16)
+
+<img src="https://artfred16.github.io/releases/assets/img/meowdo/01-overview.jpg" width="100%" alt="Meowdo popup with five tasks, two of them done">
+
+<p>
+  <img src="https://artfred16.github.io/releases/assets/img/meowdo/02-reminders.jpg" width="32%" alt="Setting a reminder for in 30 minutes">
+  <img src="https://artfred16.github.io/releases/assets/img/meowdo/03-organize.jpg" width="32%" alt="A Work list filtered to done tasks">
+  <img src="https://artfred16.github.io/releases/assets/img/meowdo/04-repeat.jpg" width="32%" alt="Choosing every week in the Repeat menu">
+</p>
 
 ## Features
 
@@ -56,6 +63,8 @@ Because alarms persist and wake the worker, a reminder that falls due while Chro
 delivered the next time it starts.
 
 ## Install (unpacked)
+
+Only needed to run the source. To just use Meowdo, [add it from the Chrome Web Store](https://chromewebstore.google.com/detail/meowdo/bhoaeifoimadipicbhhlicognnfiecmh).
 
 1. Open `chrome://extensions`.
 2. Toggle **Developer mode** (top-right) on.
