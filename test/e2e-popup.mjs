@@ -2,7 +2,7 @@
 // open chrome-extension://<id>/popup.html, drive it over the DevTools protocol, and fail on any
 // console error or uncaught exception. No dependencies (plain Node 18+).
 //
-//   node test/e2e-popup.mjs [screenshot.png]
+//   node test/e2e-popup.mjs [screenshot.png]   (also writes …-alert.png and …-backup.png)
 //
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -143,12 +143,75 @@ async function main() {
     return opened && !document.querySelector(".menu") && document.activeElement.dataset.focus === "list-menu";`);
   check(menuClosed, "Escape closes the list menu and refocuses ⋯");
 
-  if (shotPath) {
-    await evaluate(`document.querySelector(".remind-chip").click(); await new Promise(r => setTimeout(r, 120));`);
+  const shot = async (suffix = "") => {
+    if (!shotPath) return;
+    const file = shotPath.replace(/\.png$/, suffix + ".png");
     const { data } = await send("Page.captureScreenshot", { format: "png" });
-    fs.writeFileSync(shotPath, Buffer.from(data, "base64"));
-    console.log(`screenshot → ${shotPath}`);
+    fs.writeFileSync(file, Buffer.from(data, "base64"));
+    console.log(`screenshot → ${file}`);
+  };
+  const open = async (page, width, height) => {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+    await send("Page.navigate", { url: `chrome-extension://${extId}/${page}` });
+    await sleep(500);
+  };
+  const tasks = () => evaluate(`return (await chrome.storage.local.get("tally")).tally;`);
+
+  // Custom repeat, set through the real UI, survives reopening the editor.
+  const custom = await evaluate(`
+    const wait = () => new Promise(r => setTimeout(r, 200));
+    document.querySelector(".remind-chip").click(); await wait();
+    const hiddenFirst = document.querySelector(".remind-every").hidden;
+    const rep = document.querySelector(".remind-repeat"); rep.value = "custom"; rep.dispatchEvent(new Event("change"));
+    const n = document.querySelector(".remind-every input"), save = () => document.querySelector(".remind-actions .btn.primary").click();
+    n.value = "0"; save(); await wait();
+    const refused = !!document.querySelector(".remind-editor");
+    n.value = "3"; document.querySelector(".remind-every select").value = "month"; save(); await wait();
+    const title = document.querySelector(".remind-chip").title;
+    document.querySelector(".remind-chip").click(); await wait();
+    return { hiddenFirst, refused, title, n: document.querySelector(".remind-every input").value,
+             unit: document.querySelector(".remind-every select").value, wide: document.documentElement.scrollWidth };`);
+  check(custom.hiddenFirst && custom.refused, "custom interval shows only for Custom… and refuses 0");
+  check(custom.title.includes("every 3 months") && custom.n === "3" && custom.unit === "month", "custom repeat is saved and shown again");
+  check(custom.wide <= 360, `popup doesn't scroll sideways (${custom.wide}px)`);
+  await shot();
+
+  // Alert window: snoozing for a chosen time also makes it the next default.
+  const repeating = (await tasks()).todos.find((t) => t.remindAt);
+  await open(`alert.html?id=${repeating.id}`, 400, 204);
+  check(await evaluate(`return document.querySelector("#snooze-for").value`) === "10", "alert offers 10 minutes at first");
+  check(await evaluate(`return document.documentElement.scrollWidth <= 400 && document.querySelector("#dismiss").getBoundingClientRect().right <= 400`), "alert buttons fit");
+  await shot("-alert");
+  await evaluate(`window.close = () => {}; document.querySelector("#snooze-for").value = "180"; document.querySelector("#snooze").click(); await new Promise(r => setTimeout(r, 300));`);
+  const snoozed = await tasks();
+  const until = snoozed.todos.find((t) => t.id === repeating.id).snoozeUntil - Date.now();
+  check(until > 179 * 60000 && until <= 180 * 60000 && snoozed.settings.snoozeMin === 180, "alert snoozes for 3 hours and remembers it");
+
+  // Backup: export to a real file, delete everything, import it again.
+  await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
+  await open("backup.html", 800, 640);
+  await evaluate(`document.querySelector("#export").click();`);
+  let file;
+  for (let i = 0; i < 40 && !file; i++) {
+    file = fs.readdirSync(profile).find((f) => /^meowdo-backup-\d{4}-\d\d-\d\d\.json$/.test(f));
+    await sleep(100);
   }
+  check(!!file, `backup file saved (${file})`);
+  const choose = (text) => evaluate(`
+    const d = new DataTransfer(); d.items.add(new File([${JSON.stringify(text)}], "b.json"));
+    const i = document.querySelector("#file"); i.files = d.files; i.dispatchEvent(new Event("change"));
+    await new Promise(r => setTimeout(r, 400));
+    return document.querySelector("#status").textContent;`);
+  const saved = fs.readFileSync(path.join(profile, file), "utf8");
+  check((await choose(saved)) === "Added 0 tasks. 2 already here.", "importing what is already here adds nothing");
+  await shot("-backup");
+  const before = await tasks();
+  await evaluate(`await chrome.storage.local.clear(); await new Promise(r => setTimeout(r, 300));`);
+  check((await choose(saved)) === "Added 2 tasks.", "import after deleting everything");
+  check(JSON.stringify((await tasks()).todos) === JSON.stringify(before.todos), "every task came back the same");
+  check(await evaluate(`return (await chrome.alarms.getAll()).length`) === 1, "the reminder is scheduled again");
+  check((await choose("not a backup")).includes("isn't a Meowdo backup"), "a wrong file is refused with a message");
+  check((await tasks()).todos.length === 2, "a wrong file changes nothing");
 
   check(errors.length === 0, `no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 }

@@ -132,3 +132,21 @@ test("regression: a failed offscreen createDocument doesn't silence later chimes
   assert.equal(env.calls.offscreenCreates, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(env.calls.messages)), [{ target: "offscreen", cmd: "chime" }]);
 });
+
+test("notification Snooze uses the chosen length, and its label follows a change", async () => {
+  const state = stateWith(task({ remindAt: Date.now() - 1000 }));
+  state.settings = { snoozeMin: 60 };
+  const env = boot(state);
+  await settle();
+  await env.ctx.get("onAlarm")({ name: "remind:a" });
+  await settle();
+  assert.equal(env.notes.get("todo:a").buttons[1].title, "Snooze 1 hour");
+  const now = structuredClone(env.data[KEY]);
+  now.settings.snoozeMin = 5;
+  await write(env, now);
+  await settle();
+  assert.equal(env.notes.get("todo:a").buttons[1].title, "Snooze 5 min");
+  await env.ctx.get("onButtonClicked")("todo:a", 1);
+  const wait = env.data[KEY].todos[0].remindAt - Date.now();
+  assert.ok(wait > 4.9 * 60000 && wait <= 5 * 60000);
+});

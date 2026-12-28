@@ -19,7 +19,7 @@ test("normalize: empty/garbage input yields the default shape", () => {
     const s = S("normalize")(raw);
     assert.deepEqual(JSON.parse(JSON.stringify(s)), {
       lists: [{ id: "tasks", name: "Tasks" }], todos: [],
-      settings: { activeListId: "tasks", filter: "all" }
+      settings: { activeListId: "tasks", filter: "all", snoozeMin: 10 }
     });
   }
 });
@@ -124,7 +124,7 @@ test("fireReminder: repeating advances, stays armed, and reopens a done task", (
 test("snoozeTodo: one-off moves the reminder; repeating keeps its schedule", () => {
   const one = todo({ remindAt: 100, notified: true });
   S("snoozeTodo")(one, 1000);
-  assert.equal(one.remindAt, 1000 + S("SNOOZE_MS"));
+  assert.equal(one.remindAt, 1000 + 10 * 60000);
   assert.equal(one.notified, false);
 
   const next = local(2026, 12, 16, 9);
@@ -132,9 +132,9 @@ test("snoozeTodo: one-off moves the reminder; repeating keeps its schedule", () 
   const now = local(2026, 12, 15, 9, 1);
   S("snoozeTodo")(rep, now);
   assert.equal(rep.remindAt, next);
-  assert.equal(S("reminderDue")(rep), now + S("SNOOZE_MS"));
+  assert.equal(S("reminderDue")(rep), now + 10 * 60000);
   // The snoozed firing doesn't advance the schedule; it just clears the snooze.
-  S("fireReminder")(rep, now + S("SNOOZE_MS"));
+  S("fireReminder")(rep, now + 10 * 60000);
   assert.equal(rep.remindAt, next);
   assert.equal(rep.snoozeUntil, null);
   assert.equal(S("reminderDue")(rep), next);
@@ -148,4 +148,53 @@ test("setDone: completing clears a pending snooze; reopening clears completedAt"
   assert.equal(t.snoozeUntil, null);
   S("setDone")(t, false, 43);
   assert.equal(t.completedAt, null);
+});
+
+test("normalize: custom repeat fields are kept when valid and defaulted when not", () => {
+  const s = S("normalize")({ todos: [
+    { id: "1", text: "a", repeat: "custom", repeatEvery: 3, repeatUnit: "week", repeatDay: 31 },
+    { id: "2", text: "b", repeat: "custom", repeatEvery: 0, repeatUnit: "eon", repeatDay: 32 },
+    { id: "3", text: "c", repeatEvery: 2.5 }
+  ], settings: { snoozeMin: 7 } });
+  assert.deepEqual(s.todos.map((t) => [t.repeatEvery, t.repeatUnit, t.repeatDay]),
+    [[3, "week", 31], [1, "day", null], [1, "day", null]]);
+  assert.equal(s.settings.snoozeMin, 10);
+  assert.equal(S("normalize")({ settings: { snoozeMin: 60 } }).settings.snoozeMin, 60);
+});
+
+test("nextOccurrence: monthly on the 31st uses short months' last day, then returns to the 31st", () => {
+  const t = todo({ remindAt: local(2027, 1, 31), repeat: "monthly", repeatDay: 31 });
+  const seen = [];
+  for (let i = 0; i < 4; i++) { S("fireReminder")(t, t.remindAt + 500); seen.push(t.remindAt); }
+  assert.deepEqual(seen, [local(2027, 2, 28), local(2027, 3, 31), local(2027, 4, 30), local(2027, 5, 31)]);
+});
+
+test("nextOccurrence: monthly catches up in one step and crosses the year", () => {
+  const t = todo({ repeat: "monthly", repeatDay: 5 });
+  assert.equal(S("nextOccurrence")(local(2025, 11, 5), "monthly", local(2027, 1, 5, 8), t), local(2027, 1, 5));
+  assert.equal(S("nextOccurrence")(local(2025, 11, 5), "monthly", local(2027, 1, 5, 9), t), local(2027, 2, 5));
+});
+
+test("nextOccurrence: custom steps by days, weeks and months, staying in phase after a gap", () => {
+  const next = (every, unit, from, now) =>
+    S("nextOccurrence")(from, "custom", now, todo({ repeatEvery: every, repeatUnit: unit }));
+  const from = local(2027, 1, 1);
+  assert.equal(next(3, "day", from, from), local(2027, 1, 4));
+  assert.equal(next(3, "day", from, local(2027, 1, 20)), local(2027, 1, 22));
+  assert.equal(next(30, "day", from, local(2027, 1, 11)), local(2027, 1, 31));
+  assert.equal(next(2, "week", from, from), local(2027, 1, 15));
+  assert.equal(next(3, "month", from, local(2027, 5, 1)), local(2027, 7, 1));
+});
+
+test("repeatText describes every kind of repeat", () => {
+  const text = (o) => S("repeatText")(todo(o));
+  assert.equal(text({ repeat: "monthly" }), "monthly");
+  assert.equal(text({ repeat: "custom", repeatEvery: 1, repeatUnit: "week" }), "every week");
+  assert.equal(text({ repeat: "custom", repeatEvery: 3, repeatUnit: "day" }), "every 3 days");
+});
+
+test("snoozeTodo uses the chosen length", () => {
+  const t = todo({ remindAt: 100, notified: true });
+  S("snoozeTodo")(t, 1000, 60);
+  assert.equal(t.remindAt, 1000 + 3600000);
 });

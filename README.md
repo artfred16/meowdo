@@ -22,12 +22,16 @@ your device.
   the browser was closed at that moment. Pick from the dropdown (**In 30 minutes**, **1 hour**,
   **2 hours**, **This evening**, **Tomorrow**) or choose **Custom…** for an exact date/time — a
   live hint shows when it'll fire. When it's due you get **three cues**: a system notification
-  (with **Mark done** / **Snooze 10 min**), a prominent **on-screen alert window**, and a
+  (with **Mark done** / **Snooze**), a prominent **on-screen alert window**, and a
   built-in **chime** that sounds the same on Windows, Linux, and macOS.
-- **Repeating reminders**: set any reminder to repeat **every day**, on **weekdays**, or **every
-  week**. Each time it fires, the next one is scheduled at the same local time (DST-safe), and a
+- **Repeating reminders**: set any reminder to repeat **every day**, on **weekdays**, **every
+  week**, **every month**, or every few days, weeks or months. Each time it fires, the next one is scheduled at the same local time (DST-safe), and a
   task you already checked off comes back to your list. The reminder chip shows a ↻. Snoozing a
   repeating reminder only delays that one occurrence; the schedule doesn't drift.
+- **Choose how long to snooze**: 5 minutes to 1 day, in the alert window. Meowdo offers the last
+  one you used next time, on the notification too.
+- **Backup**: save your lists and tasks to a file and import it later or on another computer.
+  Importing only adds what is missing. Removing the extension deletes its tasks, so export first.
 - **Keyboard-friendly**: every control is reachable with Tab and has a visible focus ring.
   Press Enter on a task to edit it, and Esc closes editors and the list menu.
 - **Private by design** — no network calls, no analytics, no remote code. Tasks live in
@@ -41,7 +45,8 @@ your device.
 | `store.js` | **Shared data model + storage.** One `chrome.storage.local` key; loaded by both the popup and the worker so they agree on the shape. |
 | `background.js` | **Service worker.** Watches storage and produces the side effects: the toolbar **badge** (count of what's left) and reminder **alarms → notification + chime**. |
 | `offscreen.html/.js` | **Audio-only document** that synthesizes the reminder chime with the Web Audio API (no file shipped). The worker can't play sound itself, so it spins this up. |
-| `alert.html/.css/.js` | The **on-screen reminder alert** — a small focused popup window the worker opens when a reminder is due (Mark done / Snooze / Dismiss). |
+| `alert.html/.css/.js` | The **on-screen reminder alert** — a small focused popup window the worker opens when a reminder is due (Mark done / Snooze for a chosen time / Dismiss). |
+| `backup.html/.css/.js` | The **Backup page**: export lists and tasks to a JSON file, and import one. |
 | `icons/` | The cat-eared checkbox icon: vector source `icon.svg` (+ a simplified `icon16.svg`), rendered to PNGs via LogoLoom + `render_icons.sh`. |
 
 The popup never touches alarms or notifications directly — it just saves tasks. The service

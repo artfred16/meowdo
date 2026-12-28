@@ -229,5 +229,8 @@ main { padding: 12px 14px 12px; }
 
 /* Repeating reminders: the repeat picker in the editor, and the ↻ glyph on the chip. */
 .remind-repeat { flex: none; align-self: flex-start; font-weight: 500; }
+.remind-every { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.remind-every .remind-input { width: 58px; }
+.remind-every .remind-select { flex: none; }
 .remind-chip.repeats .ico:last-child { width: 11px; height: 11px; margin-left: -1px; }
 .todo-text:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--ring); }

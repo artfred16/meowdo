@@ -60,6 +60,7 @@ function makeChrome() {
     notifications: {
       async create(id, opts) { notes.set(id, opts); return id; },
       async clear(id) { return notes.delete(id); },
+      async update(id, opts) { if (!notes.has(id)) return false; Object.assign(notes.get(id), opts); return true; },
       async getAll() { return Object.fromEntries([...notes.keys()].map((k) => [k, true])); },
       onButtonClicked: event(),
       onClicked: event()

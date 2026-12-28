@@ -11,8 +11,15 @@
 const STORE_KEY = "tally";
 const FILTERS = ["all", "active", "done"];
 // How a reminder repeats. "none" is a one-off; the others re-arm after each firing.
-const REPEATS = ["none", "daily", "weekdays", "weekly"];
-const SNOOZE_MS = 10 * 60 * 1000;
+const REPEATS = ["none", "daily", "weekdays", "weekly", "monthly", "custom"];
+// "custom" repeats every `repeatEvery` of these.
+const REPEAT_UNITS = ["day", "week", "month"];
+const REPEAT_EVERY_MAX = 99;
+// Minutes → label. The last one used is kept in settings.snoozeMin.
+const SNOOZE_OPTIONS = [
+  [5, "5 min"], [10, "10 min"], [15, "15 min"], [30, "30 min"], [60, "1 hour"], [180, "3 hours"], [1440, "1 day"]
+];
+const SNOOZE_DEFAULT = 10;
 
 // A short, collision-resistant id (time prefix keeps ids roughly sortable by creation).
 function uid() {
@@ -22,6 +29,10 @@ function uid() {
 // A finite epoch-ms timestamp, or null (NaN/Infinity/strings would schedule garbage alarms).
 function validTs(v) {
   return (typeof v === "number" && Number.isFinite(v) && v > 0) ? v : null;
+}
+
+function intIn(v, min, max, fallback) {
+  return (Number.isInteger(v) && v >= min && v <= max) ? v : fallback;
 }
 
 // Coerce whatever is in storage (or nothing, on first run) into a known-good shape, filling
@@ -48,6 +59,10 @@ function normalize(raw) {
       remindAt: validTs(t.remindAt),
       notified: !!t.notified,
       repeat: REPEATS.includes(t.repeat) ? t.repeat : "none",
+      repeatEvery: intIn(t.repeatEvery, 1, REPEAT_EVERY_MAX, 1),
+      repeatUnit: REPEAT_UNITS.includes(t.repeatUnit) ? t.repeatUnit : "day",
+      // Day of the month a monthly reminder aims for: after Feb 28 it still means "the 31st".
+      repeatDay: intIn(t.repeatDay, 1, 31, null),
       snoozeUntil: validTs(t.snoozeUntil)
     }));
 
@@ -58,7 +73,9 @@ function normalize(raw) {
     : lists[0].id;
   const filter = FILTERS.includes(set.filter) ? set.filter : "all";
 
-  return { lists, todos, settings: { activeListId, filter } };
+  const snoozeMin = SNOOZE_OPTIONS.some(([m]) => m === set.snoozeMin) ? set.snoozeMin : SNOOZE_DEFAULT;
+
+  return { lists, todos, settings: { activeListId, filter, snoozeMin } };
 }
 
 // Promise wrappers around the callback-style storage API (matches the project's async/await style).
@@ -83,12 +100,30 @@ function activeCount(state) {
  * Pure helpers shared by the worker (alarms), the popup and the alert window, so "when does
  * this fire" and "what happens when it fires / is snoozed / is done" live in one place. */
 
+// How far apart occurrences are: [count, "day" | "month"].
+function repeatStep(repeat, rule) {
+  if (repeat === "monthly") return [1, "month"];
+  if (repeat === "weekly") return [7, "day"];
+  if (repeat !== "custom") return [1, "day"];
+  if (rule.repeatUnit === "month") return [rule.repeatEvery, "month"];
+  return [rule.repeatEvery * (rule.repeatUnit === "week" ? 7 : 1), "day"];
+}
+
+// "daily", "on weekdays", "every 3 weeks"… — reads well after "repeats".
+function repeatText(t) {
+  if (t.repeat === "weekdays") return "on weekdays";
+  if (t.repeat !== "custom") return t.repeat;
+  return t.repeatEvery === 1 ? `every ${t.repeatUnit}` : `every ${t.repeatEvery} ${t.repeatUnit}s`;
+}
+
 // The next time a repeating reminder should fire strictly after `now`, keeping its local
 // time of day (setDate steps by calendar days, so it's DST-safe). One-offs return `ts`.
-function nextOccurrence(ts, repeat, now) {
+// `rule` is the task, for the custom interval and the monthly day.
+function nextOccurrence(ts, repeat, now, rule = {}) {
   if (!REPEATS.includes(repeat) || repeat === "none") return ts;
   const d = new Date(ts);
-  const step = repeat === "weekly" ? 7 : 1;
+  const [step, unit] = repeatStep(repeat, rule);
+  if (unit === "month") return nextMonthly(d, step, rule.repeatDay || d.getDate(), now);
   // Jump close first so a worker that slept for months doesn't loop day by day.
   const behind = Math.floor((now - d.getTime()) / 86400000);
   if (behind > 7) d.setDate(d.getDate() + Math.floor(behind / step) * step - step);
@@ -97,6 +132,23 @@ function nextOccurrence(ts, repeat, now) {
     if (repeat === "weekdays") while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
   } while (d.getTime() <= now);
   return d.getTime();
+}
+
+// Always counted from the original month, and a day the month doesn't have becomes its last one.
+function nextMonthly(from, step, day, now) {
+  const at = (months) => {
+    const d = new Date(from);
+    d.setDate(1); // or setMonth would overflow from the 31st into the month after
+    d.setMonth(d.getMonth() + months);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, last));
+    return d.getTime();
+  };
+  const n = new Date(now);
+  const behind = (n.getFullYear() - from.getFullYear()) * 12 + n.getMonth() - from.getMonth();
+  let months = Math.max(step, Math.floor(behind / step) * step);
+  while (at(months) <= now) months += step;
+  return at(months);
 }
 
 // A "weekdays" reminder picked for a Saturday/Sunday starts on the following Monday instead.
@@ -123,7 +175,7 @@ function fireReminder(t, now) {
   t.snoozeUntil = null;
   if (t.repeat === "none") { t.notified = true; return; }
   if (wasSnooze) return; // the regular occurrence is still ahead
-  t.remindAt = nextOccurrence(t.remindAt, t.repeat, now);
+  t.remindAt = nextOccurrence(t.remindAt, t.repeat, now, t);
   t.notified = false;
   t.done = false;
   t.completedAt = null;
@@ -131,9 +183,14 @@ function fireReminder(t, now) {
 
 // Snooze (mutates). A one-off simply moves; a repeating one keeps its schedule and gets a
 // separate one-time `snoozeUntil`, so snoozing doesn't drift every future occurrence.
-function snoozeTodo(t, now) {
-  if (t.repeat === "none") { t.remindAt = now + SNOOZE_MS; t.notified = false; t.snoozeUntil = null; }
-  else t.snoozeUntil = now + SNOOZE_MS;
+function snoozeTodo(t, now, minutes = SNOOZE_DEFAULT) {
+  const until = now + minutes * 60000;
+  if (t.repeat === "none") { t.remindAt = until; t.notified = false; t.snoozeUntil = null; }
+  else t.snoozeUntil = until;
+}
+
+function snoozeLabel(minutes) {
+  return SNOOZE_OPTIONS.find(([m]) => m === minutes)[1];
 }
 
 // Mark done / not done (mutates). Completing drops any pending snooze.

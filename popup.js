@@ -94,7 +94,7 @@ function addTodo(text) {
     s.todos.push({
       id: uid(), text, done: false, listId: lid,
       createdAt: Date.now(), completedAt: null, remindAt: null, notified: false,
-      repeat: "none", snoozeUntil: null
+      repeat: "none", repeatEvery: 1, repeatUnit: "day", repeatDay: null, snoozeUntil: null
     });
     // A new task is active, so under the "Done" filter it would vanish the moment it's added.
     if (s.settings.filter === "done") s.settings.filter = "all";
@@ -125,11 +125,16 @@ function deleteTodo(id) {
   commit((s) => { s.todos = s.todos.filter((t) => t.id !== id); });
 }
 
-function setReminder(id, ts, repeat = "none") {
+function setReminder(id, ts, rule) {
   remindId = null;
   commit((s) => {
     const t = s.todos.find((x) => x.id === id);
-    if (t) { t.remindAt = ts; t.repeat = repeat; t.notified = false; t.snoozeUntil = null; }
+    if (!t) return;
+    // Saving the same time again (Feb 28, meant as the 31st) must not lose the day it aims for.
+    const sameTime = t.remindAt && toLocalInput(t.remindAt) === toLocalInput(ts);
+    const monthly = repeatStep(rule.repeat, rule)[1] === "month";
+    const day = (sameTime && t.repeatDay) || new Date(ts).getDate();
+    Object.assign(t, rule, { remindAt: ts, repeatDay: monthly ? day : null, notified: false, snoozeUntil: null });
   });
 }
 
@@ -396,7 +401,7 @@ function renderTodo(t) {
     const repeats = t.repeat !== "none";
     chip.className += repeats ? " repeats" : "";
     chip.innerHTML = SVG.bell + `<span>${fmtRemind(t.remindAt)}</span>` + (repeats ? SVG.repeat : "");
-    chip.title = repeats ? `Edit reminder (repeats ${REPEAT_LABELS[t.repeat].toLowerCase()})` : "Edit reminder";
+    chip.title = repeats ? `Edit reminder (repeats ${repeatText(t)})` : "Edit reminder";
     chip.setAttribute("aria-label", `${chip.title}: ${fmtRemind(t.remindAt)}`);
     chip.dataset.focus = "remind:" + t.id;
     chip.addEventListener("click", () => { remindId = remindId === t.id ? null : t.id; editId = null; render(); });
@@ -441,7 +446,7 @@ const REMIND_PRESETS = [
   ["custom", "Custom…", null]
 ];
 
-const REPEAT_LABELS = { none: "Doesn't repeat", daily: "Every day", weekdays: "Weekdays", weekly: "Every week" };
+const REPEAT_LABELS = { none: "Doesn't repeat", daily: "Every day", weekdays: "Weekdays", weekly: "Every week", monthly: "Every month", custom: "Custom…" };
 
 function renderRemindEditor(t) {
   const box = document.createElement("div");
@@ -465,6 +470,24 @@ function renderRemindEditor(t) {
   for (const r of REPEATS) repeatSel.append(option(r, REPEAT_LABELS[r]));
   repeatSel.value = t.repeat;
 
+  // "Every [2] [weeks]", shown for a custom repeat.
+  const every = document.createElement("div");
+  every.className = "remind-every";
+  const count = document.createElement("input");
+  count.type = "number";
+  count.className = "remind-input";
+  count.required = true;
+  count.min = 1;
+  count.max = REPEAT_EVERY_MAX;
+  count.value = t.repeat === "custom" ? t.repeatEvery : 2;
+  count.setAttribute("aria-label", "Repeat every");
+  const unitSel = document.createElement("select");
+  unitSel.className = "remind-select";
+  unitSel.setAttribute("aria-label", "Days, weeks or months");
+  for (const u of REPEAT_UNITS) unitSel.append(option(u, u + "s"));
+  unitSel.value = t.repeat === "custom" ? t.repeatUnit : "week";
+  every.append("Every", count, unitSel);
+
   const when = document.createElement("span");
   when.className = "remind-when";
 
@@ -475,7 +498,8 @@ function renderRemindEditor(t) {
   input.min = toLocalInput(Date.now());   // and a past time is a range underflow
   input.value = toLocalInput(editingExisting ? t.remindAt : presetIn1h());
   // Escape/close from anywhere in the editor returns focus to the row's bell/chip.
-  select.dataset.focus = input.dataset.focus = repeatSel.dataset.focus = "remind:" + t.id;
+  select.dataset.focus = input.dataset.focus = repeatSel.dataset.focus = count.dataset.focus =
+    unitSel.dataset.focus = "remind:" + t.id;
 
   const presetFn = (key) => (REMIND_PRESETS.find((p) => p[0] === key) || [])[2];
 
@@ -495,6 +519,7 @@ function renderRemindEditor(t) {
   function sync() {
     const custom = select.value === "custom";
     input.hidden = !custom;
+    every.hidden = repeatSel.value !== "custom";
     const ts = resolvedTs();
     when.textContent = ts ? "→ " + fmtRemind(ts) : "";
   }
@@ -519,7 +544,13 @@ function renderRemindEditor(t) {
     // empty or past value as a clear message, instead of Save silently doing nothing.
     if (select.value === "custom" && !input.reportValidity()) return;
     const ts = resolvedTs();
-    if (ts !== null) setReminder(t.id, ts, repeatSel.value);
+    const rule = { repeat: repeatSel.value, repeatEvery: 1, repeatUnit: "day" };
+    if (rule.repeat === "custom") {
+      if (!count.reportValidity()) return;
+      rule.repeatEvery = Number(count.value);
+      rule.repeatUnit = unitSel.value;
+    }
+    if (ts !== null) setReminder(t.id, ts, rule);
   });
 
   const cancel = document.createElement("button");
@@ -544,7 +575,7 @@ function renderRemindEditor(t) {
   actions.append(spacer, cancel);
 
   row.append(select, when);
-  box.append(row, input, repeatSel, actions);
+  box.append(row, input, repeatSel, every, actions);
   box.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.stopPropagation(); remindId = null; render(); }
   });

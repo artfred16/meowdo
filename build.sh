@@ -18,6 +18,7 @@ FILES=(
   store.js
   popup.html popup.css popup.js
   about.html about.css about.js
+  backup.html backup.css backup.js
   offscreen.html offscreen.js
   alert.html alert.css alert.js
   icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meowdo backup</title>
+  <link rel="icon" href="icons/icon32.png" />
+  <link rel="stylesheet" href="about.css" />
+  <link rel="stylesheet" href="backup.css" />
+</head>
+<body>
+  <main>
+    <img src="icons/icon128.png" width="72" height="72" alt="" />
+    <h1>Backup</h1>
+    <p class="soft">Removing Meowdo from your browser deletes your tasks. Keep a copy, or move them to another computer.</p>
+
+    <section>
+      <h2>Export</h2>
+      <p id="summary"></p>
+      <button type="button" id="export">Save a backup file</button>
+    </section>
+    <section>
+      <h2>Import</h2>
+      <p>Adds the lists and tasks that are missing here. Nothing you have now is changed or deleted.</p>
+      <button type="button" id="import">Choose a backup file</button>
+      <input type="file" id="file" accept=".json,application/json" hidden />
+    </section>
+    <p id="status" role="status"></p>
+
+    <p class="soft fine">The file is saved on your computer and is not sent anywhere. Anyone who opens it can read your tasks.</p>
+  </main>
+  <script src="store.js"></script>
+  <script src="backup.js"></script>
+</body>
+</html>

@@ -12,8 +12,6 @@
 
 importScripts("store.js");
 
-const REPEAT_LABEL = { daily: "daily", weekdays: "on weekdays", weekly: "weekly" };
-
 const REMIND_PREFIX = "remind:"; // alarm name → "remind:<todoId>"
 const NOTE_PREFIX = "todo:";     // notification id → "todo:<todoId>"
 // Alarms fire at-or-after their time; this is how early a fire may look relative to the due
@@ -110,6 +108,20 @@ async function clearStaleNotifications(state) {
   } catch {}
 }
 
+const noteButtons = (state) => [
+  { title: "Mark done" }, { title: "Snooze " + snoozeLabel(state.settings.snoozeMin) }
+];
+
+// The snooze length was changed: notifications still on screen must say what they will do.
+async function relabelNotifications(state) {
+  try {
+    const open = await chrome.notifications.getAll();
+    for (const nid of Object.keys(open || {})) {
+      if (nid.startsWith(NOTE_PREFIX)) await chrome.notifications.update(nid, { buttons: noteButtons(state) });
+    }
+  } catch {}
+}
+
 async function updateBadge(state) {
   const left = activeCount(state);
   try {
@@ -172,10 +184,10 @@ async function onAlarm(alarm) {
       type: "basic",
       iconUrl: chrome.runtime.getURL("icons/icon128.png"),
       title: todo.text,
-      message: todo.repeat === "none" ? where : where + " · repeats " + REPEAT_LABEL[todo.repeat],
+      message: todo.repeat === "none" ? where : where + " · repeats " + repeatText(todo),
       priority: 2,
       requireInteraction: true,
-      buttons: [{ title: "Mark done" }, { title: "Snooze 10 min" }]
+      buttons: noteButtons(state)
     });
   } catch {}
 }
@@ -187,7 +199,7 @@ async function onButtonClicked(nid, btn) {
     const t = s.todos.find((x) => x.id === id);
     if (!t) return false;
     if (btn === 0) setDone(t, true, Date.now());
-    else if (btn === 1) snoozeTodo(t, Date.now()); // reschedule via reconcile
+    else if (btn === 1) snoozeTodo(t, Date.now(), s.settings.snoozeMin); // reschedule via reconcile
     else return false;
     return true;
   });
@@ -202,7 +214,10 @@ chrome.notifications.onClicked.addListener((nid) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes[STORE_KEY]) reconcile();
+  if (area !== "local" || !changes[STORE_KEY]) return;
+  reconcile();
+  const state = normalize(changes[STORE_KEY].newValue);
+  if (state.settings.snoozeMin !== normalize(changes[STORE_KEY].oldValue).settings.snoozeMin) relabelNotifications(state);
 });
 
 chrome.runtime.onInstalled.addListener(reconcile);

@@ -1,6 +1,6 @@
 # Meowdo — Privacy Policy
 
-_Last updated: 2026-07-01_
+_Last updated: 2026-12-29_
 
 **Meowdo keeps everything on your device. It does not collect, store, transmit, sell, or share
 any personal data, browsing activity, task content, or analytics.** There are no servers, no
@@ -16,6 +16,8 @@ tracking, and no third parties.
   generated on your device. No reminder data is sent anywhere.
 - **The chime** is synthesized on your device with the Web Audio API in a short‑lived offscreen
   document. No audio file is downloaded and nothing is transmitted.
+- **Backup files** are made only when you press "Save a backup file". The file goes to your own
+  downloads folder and is not sent anywhere. It holds your lists and tasks as readable text.
 - **The toolbar badge** simply shows how many tasks are left, computed locally.
 
 ## Permissions

@@ -21,7 +21,7 @@ organize them into lists, see how many are left on the badge, and get optional r
   `node test/e2e-popup.mjs` loads the unpacked extension in headless Chrome (throwaway profile,
   loaded via CDP `Extensions.loadUnpacked`, because branded Chrome ignores `--load-extension`),
   drives `popup.html`, and fails on any console error. Still do the manual checks in `GUIDELINES.md`.
-- Current version: `manifest.json` → `version` (currently `1.1.0`).
+- Current version: `manifest.json` → `version` (currently `1.2.0`).
 
 ## Commands
 
@@ -38,13 +38,14 @@ organize them into lists, see how many are left on the badge, and get optional r
 | File | Role | Key symbols |
 | --- | --- | --- |
 | `manifest.json` | MV3 manifest: name, the four permissions (`storage`, `alarms`, `notifications`, `offscreen`), `action` popup, `background` service worker. | — |
-| `store.js` | **Shared model + storage + reminder rules.** DOM-free; loaded by the popup, the alert window (`<script>`) and the worker (`importScripts`). One storage key; every read is normalized. The pure reminder helpers decide when a task fires and what firing/snoozing/completing does. | `STORE_KEY`, `normalize`, `loadState`, `saveState`, `uid`, `activeCount`, `REPEATS`, `SNOOZE_MS`, `reminderDue`, `fireReminder`, `snoozeTodo`, `setDone`, `nextOccurrence`, `alignToRepeat` |
+| `store.js` | **Shared model + storage + reminder rules.** DOM-free; loaded by the popup, the alert window (`<script>`) and the worker (`importScripts`). One storage key; every read is normalized. The pure reminder helpers decide when a task fires and what firing/snoozing/completing does. | `STORE_KEY`, `normalize`, `loadState`, `saveState`, `uid`, `activeCount`, `REPEATS`, `SNOOZE_OPTIONS`, `repeatStep`, `repeatText`, `reminderDue`, `fireReminder`, `snoozeTodo`, `setDone`, `nextOccurrence`, `alignToRepeat` |
 | `popup.html/.css/.js` | **The surface.** Add/edit/complete/delete tasks, list switcher, filters, inline reminder editor (preset dropdown + Custom date/time). Mutates `state` and saves; never touches alarms/notifications. | `render`, `commit`, `renderTodo`, `renderRemindEditor`, `REMIND_PRESETS`, `renderToolbar` |
 | `background.js` | **Service worker.** Reconciles side effects from storage: the toolbar **badge**, a `chrome.alarms` entry per pending reminder → `chrome.notifications` + a chime + an alert window, and clearing notifications of tasks that were completed elsewhere. Reconciles and its own writes are each serialized. | `reconcile`, `mutate`, `updateBadge`, `syncAlarms`, `clearStaleNotifications`, `onAlarm`, `chime`, `openAlert`, `onButtonClicked` |
 | `offscreen.html/.js` | **Audio-only offscreen document.** Synthesizes the reminder chime with the Web Audio API (no file shipped). The worker can't play sound itself, so it creates this and messages it. | `playChime` |
-| `alert.html/.css/.js` | **On-screen reminder alert.** A small focused popup window (`chrome.windows.create`, type `popup`) the worker opens when a reminder is due; Mark done / Snooze / Dismiss. Loads `store.js`. | `update`, `init` |
+| `alert.html/.css/.js` | **On-screen reminder alert.** A small focused popup window (`chrome.windows.create`, type `popup`) the worker opens when a reminder is due; Mark done / Snooze for a chosen length / Dismiss. Loads `store.js`. | `update`, `init` |
 | `icons/icon.svg`, `icon16.svg`, `render_icons.sh` | Vector icon source (cat-eared checkbox + amber bell) and its simplified 16px variant; the script renders the four PNGs (see `regenerate-icons`). | — |
 | `test/` | `chrome-stub.js` (in-memory `chrome.*` + vm loader), `*.test.js` (unit/regression), `e2e-popup.mjs` (headless Chrome). Dev-only, not shipped. | `makeChrome`, `loadScripts`, `settle` |
+| `backup.html/.css/.js` | **Backup page**, opened in a tab from the popup footer (a file picker can close the popup). Exports lists + tasks as JSON; import only adds what is missing and disarms reminders that already passed. | `makeBackup`, `parseBackup`, `mergeBackup` |
 | `about.html/.css/.js` | **About page**, opened in a tab from the popup footer: icon, tagline, version (from the manifest), Buy me a coffee, releases page, portfolio. Static links only. | — |
 | `build.sh` | Packages a whitelisted Web Store zip (manifest at root). | — |
 
@@ -52,8 +53,9 @@ organize them into lists, see how many are left on the badge, and get optional r
 
 There is exactly **one source of truth**: the object under `chrome.storage.local["tally"]`,
 shaped `{ lists: [{id,name}], todos: [{id,text,done,listId,createdAt,completedAt,remindAt,
-notified,repeat,snoozeUntil}], settings: {activeListId, filter} }`. `repeat` is one of
-`REPEATS` (`"none"`, `"daily"`, `"weekdays"`, `"weekly"`); `snoozeUntil` is a one-time snooze of
+notified,repeat,repeatEvery,repeatUnit,repeatDay,snoozeUntil}], settings: {activeListId, filter, snoozeMin} }`. `repeat` is one of
+`REPEATS` (`"none"`, `"daily"`, `"weekdays"`, `"weekly"`, `"monthly"`, `"custom"` = every `repeatEvery` `repeatUnit`s); `repeatDay` is the day
+of the month a monthly one aims for (the 31st becomes the last day of a short month); `snoozeUntil` is a one-time snooze of
 a *repeating* reminder (one-offs just move `remindAt`). `normalize()` in `store.js` coerces whatever
 is read into this shape, so the rest of the code never guards against partial/legacy data.
 
@@ -68,7 +70,7 @@ is read into this shape, so the rest of the code never guards against partial/le
    advances a repeating one to `nextOccurrence()` and reopens the task, so a worker restart can't
    double-fire. It saves, then raises **three cues**: a **chime** (offscreen document), an
    on-screen **alert window** (`openAlert` → `chrome.windows.create`), and a **notification**
-   with **Mark done** / **Snooze 10 min** buttons. The notification buttons and the alert
+   with **Mark done** / **Snooze** (for `settings.snoozeMin`) buttons. The notification buttons and the alert
    window's buttons both just mutate storage (done / snooze), which re-reconciles. Chime and
    alert are best-effort and fire-and-forget — they never block or break the notification path.
 4. **The popup stays live.** It also listens to `storage.onChanged` to re-render if a
@@ -132,7 +134,7 @@ set via `textContent` (never `innerHTML`), and match the surrounding comment den
   `alignToRepeat`) and a live "→ time" hint shows what it resolves to. A **Repeat** select sits
   under it.
 - **Shared-scope name clashes.** Because `store.js` shares one global lexical scope with
-  `popup.js`/`alert.js`/`background.js`, re-declaring one of its `const`s (e.g. `SNOOZE_MS`) in
+  `popup.js`/`alert.js`/`background.js`, re-declaring one of its `const`s (e.g. `REPEATS`) in
   another script is a load-time `SyntaxError`. Use the shared one.
 - **Focus survives re-render.** Interactive controls carry a stable `data-focus` key; `render()`
   refocuses the matching control after rebuilding, so keyboard users don't lose their place. Give

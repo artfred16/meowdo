@@ -94,16 +94,18 @@ change, also load the unpacked extension
    **This evening** / **Tomorrow**) updates the live "→ time" hint; **Custom…** reveals the
    date/time picker. Save; the chip shows the time (red when overdue); editing/clearing works.
    Pick **Custom…** ~1 min out and confirm all three cues fire: the **notification** (with **Mark
-   done** / **Snooze 10 min**), the on-screen **alert window**, and the **chime**. Check that the
+   done** / **Snooze**), the on-screen **alert window**, and the **chime**. Check that the
    buttons on *both* the notification and the alert window do what they say (badge/chip update
-   after). Snooze should re-open the alert ~10 min later. Set **Repeat → Every day** on a Custom
+   after). Snooze should re-open the alert after the chosen
+   time, and the next notification button should show that same length. Set **Repeat → Every day** on a Custom
    time ~1 min out: after it fires, the chip shows tomorrow's time with ↻, and checking the task
    off doesn't stop it from coming back.
 6. **Persistence** — reopen the popup and reload the extension; tasks, lists, and reminders
    survive. A reminder set for a past minute (e.g. via DevTools) fires on the next worker start.
 7. **Privacy** — with DevTools open on the popup and the service worker, confirm **no network
    requests** are made.
-8. **Keyboard**: Tab through the popup; every control shows a focus ring, Enter on a task opens
+8. **Backup**: footer → Backup → export, delete a task, import the file: only that task comes back.
+9. **Keyboard**: Tab through the popup; every control shows a focus ring, Enter on a task opens
    the editor, Esc closes editors and the ⋯ menu, and focus stays put after you complete a task.
 
 ## Tooling
