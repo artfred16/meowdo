@@ -1,6 +1,5 @@
-/* Promo / Chrome Web Store screenshot frame (1280×800). Loaded AFTER popup.css so it can
-   neutralize popup.css's body width and host the popup mock inside a marketing stage. */
-html, body { width: auto !important; height: auto !important; margin: 0; background: #fff; }
+/* Promo / Chrome Web Store screenshot frame (1280×800). */
+html, body { margin: 0; background: #fff; }
 
 .stage {
   width: 1280px; height: 800px; box-sizing: border-box;
@@ -17,12 +16,12 @@ html, body { width: auto !important; height: auto !important; margin: 0; backgro
 .copy h1 { margin: 0 0 18px; font-size: 46px; line-height: 1.08; font-weight: 750; letter-spacing: -.5px; }
 .copy p { margin: 0; font-size: 20px; line-height: 1.5; opacity: .92; max-width: 440px; }
 
-.frame { flex: none; }
-.popup {
-  width: 360px; background: #fff; border-radius: 16px; overflow: hidden; zoom: 1.28;
+/* The real extension, photographed by promo/capture.mjs. Widths are the surface's own ×1.28. */
+.shot {
+  flex: none; width: 461px; border-radius: 20px; overflow: hidden; background: #fff;
   box-shadow: 0 40px 90px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.2);
 }
-/* show every mock task (no inner scroll) */
-.popup .todo-list { max-height: none; overflow: visible; }
-/* these are static mocks — suppress any default focus ring so chips/buttons render clean */
-.popup :focus { outline: none !important; box-shadow: none !important; }
+.shot img { display: block; width: 100%; }
+.shot.alert { width: 512px; border-radius: 14px; }
+.shot.page { width: 500px; }
+.stack { flex: none; display: flex; flex-direction: column; gap: 36px; }

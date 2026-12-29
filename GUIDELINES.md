@@ -112,8 +112,9 @@ change, also load the unpacked extension
 
 - **Icons**: edit the vector source `icons/icon.svg` (and `icons/icon16.svg`), then follow the
   `regenerate-icons` skill (LogoLoom → `icons/render_icons.sh`).
-- **Store screenshots**: `promo/*.html` mock the popup with the real `popup.css`; render them
-  with `promo/shoot.sh` to `dist/promo/`.
+- **Store screenshots**: `promo/shoot.sh` runs the real extension with sample tasks
+  (`promo/capture.mjs`), frames the pictures with `promo/*.html` and writes to `dist/promo/`.
+  Only the marquee tile still mocks the popup.
 - **Packaging** — `build.sh` produces the whitelisted Web Store zip.
 
 ## Releasing
