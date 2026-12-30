@@ -8,9 +8,12 @@ tracking, and no third parties.
 
 ## What Meowdo does with your data
 
-- **Your tasks and lists** (the text you type, whether each is done, and any reminder time) are
+- **Your tasks and lists** (the text you type, including a new task you haven't added yet, when each
+  was added and finished, and any reminder time and how it repeats) and your settings are
   saved locally via the browser's `chrome.storage.local`. They **never leave your device** and
   are not synced to any account or server.
+- **What you delete** is removed from storage at once. The popup remembers it for a few seconds, only
+  so that Undo can put it back.
 - **Reminders** are scheduled locally with `chrome.alarms`. When one is due, Meowdo shows a
   system notification, opens a small on‑screen alert window, and plays a short chime — all
   generated on your device. No reminder data is sent anywhere.

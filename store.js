@@ -9,7 +9,7 @@
  * ========================================================== */
 
 const STORE_KEY = "tally";
-const FILTERS = ["all", "active", "done"];
+const FILTERS = ["all", "active", "overdue", "done"];
 // How a reminder repeats. "none" is a one-off; the others re-arm after each firing.
 const REPEATS = ["none", "daily", "weekdays", "weekly", "monthly", "custom"];
 // "custom" repeats every `repeatEvery` of these.
@@ -34,6 +34,9 @@ function validTs(v) {
 function intIn(v, min, max, fallback) {
   return (Number.isInteger(v) && v >= min && v <= max) ? v : fallback;
 }
+
+// Counting from the finish means something only for a task that repeats.
+const isFromDone = (t) => t.fromDone === true && REPEATS.includes(t.repeat) && t.repeat !== "none";
 
 // Coerce whatever is in storage (or nothing, on first run) into a known-good shape, filling
 // defaults and dropping anything malformed. Every read goes through this so the rest of the
@@ -63,7 +66,12 @@ function normalize(raw) {
       repeatUnit: REPEAT_UNITS.includes(t.repeatUnit) ? t.repeatUnit : "day",
       // Day of the month a monthly reminder aims for: after Feb 28 it still means "the 31st".
       repeatDay: intIn(t.repeatDay, 1, 31, null),
-      snoozeUntil: validTs(t.snoozeUntil)
+      snoozeUntil: validTs(t.snoozeUntil),
+      // The next date counts from the day the task is finished, not from the last date. 1.2.0 drops
+      // these three and repeats on a fixed schedule, so `notified` must stay false for such a task.
+      fromDone: isFromDone(t),
+      waiting: isFromDone(t) && !!t.waiting,                       // it rang and isn't finished yet
+      prevRemindAt: isFromDone(t) ? validTs(t.prevRemindAt) : null // while done: the date to go back to
     }));
 
   const set = (s.settings && typeof s.settings === "object") ? s.settings : {};
@@ -79,15 +87,23 @@ function normalize(raw) {
 }
 
 // Promise wrappers around the callback-style storage API (matches the project's async/await style).
+// Both reject on Chrome's error: a failed read must never look like an empty list (the next save
+// would erase every task), and a failed save has to reach the user.
 function loadState() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(STORE_KEY, (res) => resolve(normalize(res[STORE_KEY])));
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.get(STORE_KEY, (res) => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else resolve(normalize(res[STORE_KEY]));
+    });
   });
 }
 
 function saveState(state) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set({ [STORE_KEY]: state }, resolve);
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.set({ [STORE_KEY]: state }, () => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else resolve();
+    });
   });
 }
 
@@ -109,8 +125,12 @@ function repeatStep(repeat, rule) {
   return [rule.repeatEvery * (rule.repeatUnit === "week" ? 7 : 1), "day"];
 }
 
-// "daily", "on weekdays", "every 3 weeks"… — reads well after "repeats".
+// "daily", "on weekdays", "every 3 weeks", "3 weeks after it’s done"… — reads well after "repeats".
 function repeatText(t) {
+  if (t.fromDone) {
+    const [n, unit] = { daily: [1, "day"], weekdays: [0], weekly: [1, "week"], monthly: [1, "month"] }[t.repeat] || [t.repeatEvery, t.repeatUnit];
+    return (n ? `${n} ${unit}${n === 1 ? "" : "s"}` : "the next weekday") + " after it’s done";
+  }
   if (t.repeat === "weekdays") return "on weekdays";
   if (t.repeat !== "custom") return t.repeat;
   return t.repeatEvery === 1 ? `every ${t.repeatUnit}` : `every ${t.repeatEvery} ${t.repeatUnit}s`;
@@ -164,21 +184,50 @@ function alignToRepeat(ts, repeat) {
 function reminderDue(t) {
   if (!t.remindAt || t.notified) return null;
   if (t.done && t.repeat === "none") return null;
+  if (t.waiting) return t.snoozeUntil;
   if (t.snoozeUntil && !t.done) return Math.min(t.snoozeUntil, t.remindAt);
   return t.remindAt;
 }
 
+// The reminder time to show on the task. One that counts from its finish keeps the time of day it
+// is due at, so a snooze doesn't move `remindAt`.
+function shownTime(t) {
+  return t.waiting && t.snoozeUntil ? t.snoozeUntil : t.remindAt;
+}
+
+// Overdue: still open, and the reminder time shown on the task has passed. A repeating task moves
+// on to its next date when it rings, so it is not overdue, unless that date counts from its finish.
+function isOverdue(t, now) {
+  return !t.done && !!t.remindAt && shownTime(t) <= now;
+}
+
+// What "Clear completed" may delete. A repeating task ticked for now comes back with its next
+// reminder, so it isn't finished.
+function clearable(t) {
+  return t.done && !reminderDue(t);
+}
+
 // Apply a firing to the task (mutates). One-offs are marked `notified` so a worker restart
-// can't double-fire; repeating ones advance to the next occurrence and reopen the task.
+// can't double-fire; repeating ones advance to the next occurrence and reopen the task. One that
+// counts from its finish reopens and waits: there is no next date until it's done.
 function fireReminder(t, now) {
   const wasSnooze = !!(t.snoozeUntil && t.snoozeUntil < t.remindAt);
   t.snoozeUntil = null;
   if (t.repeat === "none") { t.notified = true; return; }
   if (wasSnooze) return; // the regular occurrence is still ahead
-  t.remindAt = nextOccurrence(t.remindAt, t.repeat, now, t);
+  if (t.fromDone) { t.waiting = true; t.prevRemindAt = null; }
+  else t.remindAt = nextOccurrence(t.remindAt, t.repeat, now, t);
   t.notified = false;
   t.done = false;
   t.completedAt = null;
+}
+
+// The next date for a task finished at `now`: counted from that day, at the usual time of day.
+function nextAfterDone(t, now) {
+  const time = new Date(t.remindAt);
+  const from = new Date(now);
+  from.setHours(time.getHours(), time.getMinutes(), 0, 0);
+  return nextOccurrence(from.getTime(), t.repeat, now, { ...t, repeatDay: null });
 }
 
 // Snooze (mutates). A one-off simply moves; a repeating one keeps its schedule and gets a
@@ -189,12 +238,28 @@ function snoozeTodo(t, now, minutes = SNOOZE_DEFAULT) {
   else t.snoozeUntil = until;
 }
 
+// Window height for the alert with this many reminders; past about four it scrolls.
+function alertHeight(count) {
+  return count < 2 ? 232 : Math.min(72 + count * 113, 540);
+}
+
 function snoozeLabel(minutes) {
   return SNOOZE_OPTIONS.find(([m]) => m === minutes)[1];
 }
 
-// Mark done / not done (mutates). Completing drops any pending snooze.
+// Mark done / not done (mutates). Completing drops any pending snooze. For a repeat that counts from
+// the finish it also sets the next date, and un-ticking puts the old one back: silently if that has
+// passed, since it either rang already or was ticked off before it could.
 function setDone(t, done, now) {
+  if (t.fromDone && t.remindAt && done && !t.done) {
+    t.prevRemindAt = t.remindAt;
+    t.remindAt = nextAfterDone(t, now);
+    t.waiting = false;
+  } else if (t.fromDone && !done && t.prevRemindAt) {
+    t.remindAt = t.prevRemindAt;
+    t.waiting = t.remindAt <= now;
+    t.prevRemindAt = null;
+  }
   t.done = done;
   t.completedAt = done ? now : null;
   if (done) t.snoozeUntil = null;

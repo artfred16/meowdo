@@ -67,6 +67,7 @@ function mergeBackup(state, backup, now) {
     if (t.snoozeUntil && t.snoozeUntil <= now) t.snoozeUntil = null;
     if (t.remindAt && t.remindAt <= now) {
       if (t.repeat === "none") t.notified = true;
+      else if (t.fromDone) { if (!t.snoozeUntil) fireReminder(t, now); } // it waits, as if it rang
       else t.remindAt = nextOccurrence(t.remindAt, t.repeat, now, t);
     }
     state.todos.push(t);
@@ -111,9 +112,7 @@ function initBackup() {
       const backup = parseBackup(await file.text());
       const state = await loadState();
       const { added, skipped } = mergeBackup(state, backup, Date.now());
-      await saveState(state);
-      // saveState can't tell when storage is full, so look.
-      if ((await loadState()).todos.length < state.todos.length) throw new Error("There wasn't enough room to import these tasks.");
+      await saveState(state).catch(() => { throw new Error("Couldn't save the imported tasks. There may not be enough room."); });
       say(`Added ${count(added, "task")}.` + (skipped ? ` ${skipped} already here.` : ""));
     } catch (e) {
       say(e.message, true);

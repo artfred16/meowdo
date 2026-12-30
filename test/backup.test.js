@@ -2,6 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const path = require("node:path");
+const vm = require("node:vm");
 const { makeChrome, loadScripts } = require("./chrome-stub");
 
 const ctx = loadScripts(["store.js", "backup.js"], makeChrome().chrome);
@@ -76,4 +79,58 @@ test("odd or doubled task ids in a file get safe ones", () => {
     todos: [T(long, "a"), T("same", "a"), T("same", "a")] })), NOW);
   assert.ok(s.todos.every((t) => t.id.length <= 64));
   assert.equal(new Set(s.todos.map((t) => t.id)).size, s.todos.length);
+});
+
+test("a backup file made by 1.2.0 loads unchanged", () => {
+  const lists = [L("tasks", "Tasks"), L("w", "Work")];
+  const todos = [{ id: "a", text: "Feed Luna", done: true, listId: "w", createdAt: 1, completedAt: 9,
+    remindAt: NOW + DAY, notified: false, repeat: "custom", repeatEvery: 2, repeatUnit: "month", repeatDay: 31, snoozeUntil: null }];
+  const file = JSON.stringify({ app: "Meowdo", format: 1, exportedAt: "2026-12-29T00:00:00.000Z", lists, todos }, null, 2);
+  const added = { fromDone: false, waiting: false, prevRemindAt: null };
+  assert.deepEqual(plain(S("parseBackup")(file)), { lists, todos: todos.map((t) => ({ ...t, ...added })) });
+  // And the file written now can still be read by 1.2.0: same format, and every field it knows.
+  const now = JSON.parse(S("makeBackup")(state(lists, todos), NOW));
+  assert.deepEqual([now.format, now.lists, now.todos], [1, lists, todos.map((t) => ({ ...t, ...added }))]);
+});
+
+const afterDone = (id, o) => T(id, "tasks", { repeat: "custom", repeatEvery: 3, repeatUnit: "day", fromDone: true, ...o });
+
+test("a repeat counted from the finish comes back whole, and old ones don't ring", () => {
+  const passed = NOW - 3 * DAY;
+  const old = state([L("tasks", "Tasks")], [
+    afterDone("later", { remindAt: NOW + DAY }),
+    afterDone("ticked", { remindAt: NOW + DAY, done: true, completedAt: 5, prevRemindAt: passed }),
+    afterDone("rang", { remindAt: passed, waiting: true }),
+    afterDone("missed", { remindAt: passed }),
+    afterDone("cameBack", { remindAt: passed, done: true, completedAt: 5, prevRemindAt: passed - DAY }),
+    afterDone("snoozed", { remindAt: passed, waiting: true, snoozeUntil: NOW + DAY })
+  ]);
+  const s = state();
+  S("mergeBackup")(s, roundTrip(old), NOW);
+  const by = Object.fromEntries(s.todos.map((t) => [t.id, t]));
+  for (const id of ["later", "ticked", "rang", "snoozed"]) assert.deepEqual(plain(by[id]), plain(old.todos.find((t) => t.id === id)));
+  assert.deepEqual(plain(s.todos.map((t) => S("reminderDue")(t))), [NOW + DAY, NOW + DAY, null, null, null, NOW + DAY]);
+  assert.deepEqual([by.missed.remindAt, by.cameBack.remindAt, by.cameBack.done], [passed, passed, false]);
+});
+
+// The rules of 1.2.0, from its tag: it must keep ringing for tasks saved by this version.
+test("1.2.0 reads the new repeats as a normal schedule", (t) => {
+  let source;
+  try {
+    source = ["store.js", "backup.js"].map((f) => execFileSync("git", ["show", "v1.2.0:" + f], { cwd: path.join(__dirname, ".."), encoding: "utf8", stdio: "pipe" }));
+  } catch { t.skip("needs the git tag v1.2.0"); return; }
+  const old = vm.createContext({ chrome: makeChrome().chrome, setTimeout });
+  source.forEach((code) => vm.runInContext(code, old));
+  const O = (n) => vm.runInContext(n, old);
+  const file = S("makeBackup")(state([L("tasks", "Tasks")], [
+    afterDone("rang", { remindAt: NOW - DAY, waiting: true }),
+    afterDone("snoozed", { remindAt: NOW - DAY, waiting: true, snoozeUntil: NOW + 5 }),
+    afterDone("ticked", { remindAt: NOW + DAY, done: true, completedAt: 5, prevRemindAt: NOW - DAY })
+  ]), NOW);
+  const s = O("normalize")({});
+  assert.equal(O("mergeBackup")(s, O("parseBackup")(file), NOW).added, 3);
+  for (const x of s.todos) {
+    assert.equal(x.repeat, "custom");
+    assert.ok(O("reminderDue")(x) > NOW, x.id);
+  }
 });

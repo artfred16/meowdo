@@ -6,10 +6,50 @@
   --muted: #6b7280;
   --line: #e5e7eb;
   --bg: #ffffff;
-  --danger: #dc2626;
-  --done: #9aa1ad;
+  --danger: #d32222;
+  --done: #666d7a;
   --radius: 10px;
-  --ring: 0 0 0 2px #fff, 0 0 0 4px var(--blue); /* visible keyboard focus on white and blue */
+  --link: var(--blue);          /* blue as text or outline; --blue is a fill under white text */
+  --soft: #fafafb;              /* finished tasks */
+  --editor: #fafbff;
+  --hover: #f3f4f6;
+  --line-hover: #c9ced6;
+  --todo-hover: #d1d5db;
+  --check: #cbd1da;
+  --danger-soft: #fef2f2;
+  --head: linear-gradient(135deg, var(--blue) 0%, var(--blue-dark) 100%);
+  --shadow: 0 8px 24px rgba(15, 23, 42, .14);
+  --bar: #1f2430;
+  --bar-link: #93c5fd;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--link); /* visible keyboard focus on white and blue */
+}
+
+/* Follows the system. In both modes text keeps at least 4.5:1 on what's behind it, also under the
+   mouse (test/e2e-popup.mjs measures it). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;         /* native menus, date picker, scrollbars */
+    --blue-soft: #1e2c4a;
+    --text: #e6e9ef;
+    --muted: #a3abb9;
+    --line: #363d4a;
+    --bg: #1b1f27;
+    --danger: #fca5a5;
+    --done: #98a1b0;
+    --link: #93b8ff;
+    --soft: #20242d;
+    --editor: #20252f;
+    --hover: #2a303b;
+    --line-hover: #5b6474;
+    --todo-hover: #4b5464;
+    --check: #6b7586;
+    --danger-soft: #3f2226;
+    --head: linear-gradient(135deg, #1e40af 0%, #172554 100%);
+    --shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    --bar: #39414f;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a3abb9' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  }
 }
 
 * { box-sizing: border-box; }
@@ -30,13 +70,13 @@ button { font-family: inherit; }
 .app-header {
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(135deg, var(--blue) 0%, var(--blue-dark) 100%);
+  background: var(--head);
   color: #fff;
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand-logo { width: 32px; height: 32px; border-radius: 7px; }
 .app-header h1 { font-size: 15px; font-weight: 650; letter-spacing: .2px; }
-.tagline { margin: 2px 0 0; font-size: 11px; opacity: .85; }
+.tagline { margin: 2px 0 0; font-size: 11px; opacity: .95; }
 
 main { padding: 12px 14px 12px; }
 
@@ -50,32 +90,32 @@ main { padding: 12px 14px 12px; }
 .list-select {
   flex: 1; min-width: 0; appearance: none; -webkit-appearance: none;
   padding: 8px 28px 8px 10px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 9px center;
+  background: var(--bg) var(--chevron) no-repeat right 9px center;
   color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer;
 }
-.list-select:focus-visible { outline: none; border-color: var(--blue); box-shadow: var(--ring); }
+.list-select:focus-visible { outline: none; border-color: var(--link); box-shadow: var(--ring); }
 
 .icon-btn {
   flex: none; width: 34px; height: 34px; display: grid; place-items: center;
-  border: 1px solid var(--line); border-radius: var(--radius); background: #fff;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
   color: var(--muted); cursor: pointer; transition: border-color .12s, background .12s, color .12s;
 }
 .icon-btn .ico { width: 17px; height: 17px; }
-.icon-btn:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
-.icon-btn:focus-visible { outline: none; border-color: var(--blue); box-shadow: var(--ring); }
+.icon-btn:hover:not(:disabled) { border-color: var(--link); color: var(--link); background: var(--blue-soft); }
+.icon-btn:focus-visible { outline: none; border-color: var(--link); box-shadow: var(--ring); }
 .icon-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 .list-name-input {
   flex: 1; min-width: 0; padding: 8px 10px; font-size: 13px; font-weight: 600;
-  border: 1px solid var(--blue); border-radius: var(--radius); color: var(--text);
+  border: 1px solid var(--link); border-radius: var(--radius); color: var(--text); background: var(--bg);
 }
 .list-name-input:focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* List ⋯ menu */
 .menu {
   position: absolute; top: 38px; right: 0; z-index: 20;
-  background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, .14); padding: 4px; min-width: 150px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 4px; min-width: 150px;
 }
 .menu button {
   display: block; width: 100%; text-align: left; padding: 8px 10px;
@@ -84,7 +124,7 @@ main { padding: 12px 14px 12px; }
 }
 .menu button:hover { background: var(--blue-soft); }
 .menu button.danger { color: var(--danger); }
-.menu button.danger:hover { background: #fef2f2; }
+.menu button.danger:hover { background: var(--danger-soft); }
 .menu button:disabled { opacity: .4; cursor: not-allowed; }
 .menu button:disabled:hover { background: none; }
 
@@ -92,10 +132,10 @@ main { padding: 12px 14px 12px; }
 #add-form { display: flex; gap: 6px; margin-bottom: 10px; }
 #add-input {
   flex: 1; min-width: 0; padding: 9px 11px; font-size: 13px;
-  border: 1px solid var(--line); border-radius: var(--radius); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); background: var(--bg);
 }
-#add-input::placeholder { color: var(--muted); }
-#add-input:focus-visible { outline: none; border-color: var(--blue); box-shadow: var(--ring); }
+#add-input::placeholder, .list-name-input::placeholder { color: var(--muted); }
+#add-input:focus-visible { outline: none; border-color: var(--link); box-shadow: var(--ring); }
 .add-btn {
   flex: none; width: 38px; border: none; border-radius: var(--radius); cursor: pointer;
   background: var(--blue); color: #fff; display: grid; place-items: center;
@@ -108,34 +148,32 @@ main { padding: 12px 14px 12px; }
 /* ---- Filters ---- */
 .filters { display: flex; gap: 6px; margin-bottom: 8px; }
 .filter {
-  flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
-  background: #fff; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+  flex: 1 1 auto; padding: 6px 7px; white-space: nowrap; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
   transition: border-color .12s, background .12s, color .12s;
 }
-.filter:hover { border-color: var(--blue); color: var(--blue); }
+.filter:hover { border-color: var(--link); color: var(--link); }
 .filter.active { background: var(--blue); border-color: var(--blue); color: #fff; }
 .filter:focus-visible { outline: none; box-shadow: var(--ring); }
-.filter .n { opacity: .7; font-weight: 600; }
-.filter.active .n { opacity: .9; }
 
 /* ---- Todo list ---- */
 .todo-list { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow-y: auto; }
 .todo {
   display: flex; flex-direction: column;
   border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 6px;
-  background: #fff; transition: border-color .12s, box-shadow .12s;
+  background: var(--bg); transition: border-color .12s, box-shadow .12s;
 }
-.todo:hover { border-color: #d1d5db; }
-.todo.done { background: #fafafb; }
+.todo:hover { border-color: var(--todo-hover); }
+.todo.done { background: var(--soft); }
 
 .todo-row { display: flex; align-items: center; gap: 9px; padding: 8px 9px; }
 
 .check {
-  flex: none; width: 20px; height: 20px; border: 1.8px solid #cbd1da; border-radius: 6px;
-  background: #fff; cursor: pointer; color: #fff; position: relative; padding: 0;
+  flex: none; width: 20px; height: 20px; border: 1.8px solid var(--check); border-radius: 6px;
+  background: var(--bg); cursor: pointer; color: #fff; position: relative; padding: 0;
   transition: background .12s, border-color .12s;
 }
-.check:hover { border-color: var(--blue); }
+.check:hover { border-color: var(--link); }
 .check .ico {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: 15px; height: 15px; stroke-width: 3; display: block;
@@ -143,13 +181,14 @@ main { padding: 12px 14px 12px; }
 .todo.done .check { background: var(--blue); border-color: var(--blue); }
 .check:focus-visible { outline: none; box-shadow: var(--ring); }
 
+.todo-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .todo-text {
-  flex: 1; min-width: 0; cursor: text; line-height: 1.35; word-break: break-word; padding: 1px 0;
+  cursor: text; line-height: 1.35; word-break: break-word; padding: 1px 0;
 }
 .todo.done .todo-text { color: var(--done); text-decoration: line-through; }
 .todo-edit {
-  flex: 1; min-width: 0; font-size: 13px; padding: 3px 6px; color: var(--text);
-  border: 1px solid var(--blue); border-radius: 7px;
+  width: 100%; font-size: 13px; padding: 3px 6px; color: var(--text);
+  border: 1px solid var(--link); border-radius: 7px; background: var(--bg);
 }
 .todo-edit:focus-visible { outline: none; box-shadow: var(--ring); }
 
@@ -160,51 +199,51 @@ main { padding: 12px 14px 12px; }
   transition: background .12s, color .12s;
 }
 .row-btn .ico { width: 16px; height: 16px; }
-.row-btn:hover { background: #f3f4f6; color: var(--text); }
-.row-btn.remind.set { color: var(--blue); }
-.row-btn.delete:hover { background: #fef2f2; color: var(--danger); }
+.row-btn:hover { background: var(--hover); color: var(--text); }
+.row-btn.remind.set { color: var(--link); }
+.row-btn.delete:hover { background: var(--danger-soft); color: var(--danger); }
 .row-btn:focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* The little "remind at" chip shown on the row when a reminder is set. */
 .remind-chip {
   flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px;
-  font-weight: 600; color: var(--blue); background: var(--blue-soft); border: none;
+  font-weight: 600; color: var(--link); background: var(--blue-soft); border: none;
   border-radius: 999px; padding: 2px 7px; white-space: nowrap; cursor: pointer;
 }
 .remind-chip:focus-visible { outline: none; box-shadow: var(--ring); }
-.remind-chip.overdue { color: var(--danger); background: #fef2f2; }
-.todo.done .remind-chip { color: var(--done); background: #f3f4f6; }
+.remind-chip.overdue { color: var(--danger); background: var(--danger-soft); }
+.todo.done .remind-chip { color: var(--done); background: var(--hover); }
 .remind-chip .ico { width: 12px; height: 12px; }
 
 /* ---- Reminder editor (expands under a row) ---- */
 .remind-editor {
   display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 10px 11px; border-top: 1px dashed var(--line); background: #fafbff;
+  padding: 10px 10px 11px; border-top: 1px dashed var(--line); background: var(--editor);
   border-radius: 0 0 var(--radius) var(--radius);
 }
 .remind-input {
-  padding: 6px 8px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; color: var(--text);
+  padding: 6px 8px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: var(--bg);
 }
-.remind-input:focus-visible { outline: none; border-color: var(--blue); box-shadow: var(--ring); }
+.remind-input:focus-visible { outline: none; border-color: var(--link); box-shadow: var(--ring); }
 .remind-row { display: flex; align-items: center; gap: 8px; }
 .remind-select {
   flex: 1; min-width: 0; appearance: none; -webkit-appearance: none;
   padding: 6px 26px 6px 9px; border: 1px solid var(--line); border-radius: 7px;
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center;
+  background: var(--bg) var(--chevron) no-repeat right 8px center;
   color: var(--text); font-size: 12.5px; font-weight: 600; cursor: pointer;
 }
-.remind-select:focus-visible { outline: none; border-color: var(--blue); box-shadow: var(--ring); }
-.remind-when { flex: none; font-size: 11.5px; font-weight: 600; color: var(--blue); white-space: nowrap; }
+.remind-select:focus-visible { outline: none; border-color: var(--link); box-shadow: var(--ring); }
+.remind-when { flex: none; font-size: 11.5px; font-weight: 600; color: var(--link); white-space: nowrap; }
 .remind-actions { display: flex; gap: 6px; }
 .btn {
   padding: 6px 12px; font-size: 12px; font-weight: 600; border-radius: 7px; cursor: pointer;
-  border: 1px solid var(--line); background: #fff; color: var(--text);
+  border: 1px solid var(--line); background: var(--bg); color: var(--text);
 }
-.btn:hover { border-color: #c9ced6; }
+.btn:hover { border-color: var(--line-hover); }
 .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 .btn.primary:hover { background: var(--blue-dark); }
 .btn.ghost { border: none; color: var(--muted); }
-.btn.ghost:hover { color: var(--text); background: #f3f4f6; }
+.btn.ghost:hover { color: var(--text); background: var(--hover); }
 .btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .remind-actions .spacer { flex: 1; }
 
@@ -224,7 +263,7 @@ main { padding: 12px 14px 12px; }
 .link-btn:hover { color: var(--danger); }
 .link-btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .foot-note { margin-top: 6px; text-align: center; font-size: 11px; color: var(--muted); }
-.foot-note a { color: var(--blue); font-weight: 600; text-decoration: none; }
+.foot-note a { color: var(--link); font-weight: 600; text-decoration: none; }
 .foot-note a:hover { text-decoration: underline; }
 
 /* Repeating reminders: the repeat picker in the editor, and the ↻ glyph on the chip. */
@@ -232,5 +271,27 @@ main { padding: 12px 14px 12px; }
 .remind-every { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .remind-every .remind-input { width: 58px; }
 .remind-every .remind-select { flex: none; }
+.remind-from-done { display: flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
+.remind-from-done input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.remind-from-done input:focus-visible { outline: none; border-radius: 3px; box-shadow: var(--ring); }
 .remind-chip.repeats .ico:last-child { width: 11px; height: 11px; margin-left: -1px; }
 .todo-text:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--ring); }
+
+/* Under "All lists": which list the task is in. While editing: move it to another one. */
+.todo-list-name { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move-row { display: flex; align-items: center; gap: 8px; padding: 0 9px 9px 38px; font-size: 12px; color: var(--muted); }
+
+/* ---- "Deleted. Undo" ---- */
+.undo-bar {
+  position: fixed; left: 14px; right: 14px; bottom: 12px; z-index: 30;
+  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px 6px 13px;
+  border-radius: var(--radius); background: var(--bar); color: #fff; font-size: 12.5px; box-shadow: var(--shadow);
+}
+.undo-bar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.undo-bar button {
+  flex: none; padding: 6px 10px; border: none; border-radius: 7px; background: none;
+  color: var(--bar-link); font-size: 12.5px; font-weight: 650; cursor: pointer;
+}
+.undo-bar button:hover { background: rgba(255, 255, 255, .06); }
+.undo-bar button:focus-visible { outline: 2px solid var(--bar-link); outline-offset: -2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

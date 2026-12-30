@@ -22,8 +22,13 @@ A to-do list that lives in your browser toolbar. Sort tasks into lists, see how 
   are still left, across all your lists.
 - **Lists** — group tasks into as many lists as you like (Work, Home, Shopping…). Switch with
   the dropdown, or view **All lists** at once. Rename or delete from the ⋯ menu.
+  To **move a task**, click it and pick another list. **All lists** shows which list each task is in.
 - **Check it off** — one click to complete; completed tasks drop to the bottom, struck through.
-  **Filter** by All / Active / Done, and **clear completed** when you're done.
+  **Filter** by All / Active / Overdue / Done, and **clear completed** when you're done. A repeating
+  task you ticked for now is kept, because it comes back. **Overdue** shows open tasks whose
+  reminder time has passed; a repeating task moves on to its next date, so it isn't overdue.
+- **Undo**: after deleting a task or a whole list, clearing completed ones or moving a task, for a
+  few seconds.
 - **Edit in place** — click any task to rename it; clearing the text deletes it. No popups.
 - **Optional reminders** — give any task a time and Meowdo notifies you when it's due, even if
   the browser was closed at that moment. Pick from the dropdown (**In 30 minutes**, **1 hour**,
@@ -35,12 +40,18 @@ A to-do list that lives in your browser toolbar. Sort tasks into lists, see how 
   week**, **every month**, or every few days, weeks or months. Each time it fires, the next one is scheduled at the same local time (DST-safe), and a
   task you already checked off comes back to your list. The reminder chip shows a ↻. Snoozing a
   repeating reminder only delays that one occurrence; the schedule doesn't drift.
+- **Repeat after you finish**: tick **Count from the day I finish it** and the next reminder comes, for
+  example, 3 days after you check the task off, whether that was early or late. Until then it rings
+  once and stays overdue. Un-ticking the task puts the old date back.
+- **Missed several?** Reminders that came due while Chrome was closed show together in one window,
+  with one chime. Each can be done, snoozed or dismissed.
 - **Choose how long to snooze**: 5 minutes to 1 day, in the alert window. Meowdo offers the last
   one you used next time, on the notification too.
 - **Backup**: save your lists and tasks to a file and import it later or on another computer.
   Importing only adds what is missing. Removing the extension deletes its tasks, so export first.
 - **Keyboard-friendly**: every control is reachable with Tab and has a visible focus ring.
   Press Enter on a task to edit it, and Esc closes editors and the list menu.
+- **Dark mode** that follows your system. Text is easy to read in both light and dark.
 - **Private by design** — no network calls, no analytics, no remote code. Tasks live in
   `chrome.storage.local` on this device only.
 
@@ -79,7 +90,7 @@ Only needed to run the source. To just use Meowdo, [add it from the Chrome Web S
    reminder (pick a preset or an exact time, optionally a **repeat**, then **Save**).
 4. Use the **list dropdown** to organize tasks into lists; **＋** adds a list, **⋯** renames or
    deletes one.
-5. Filter with **All / Active / Done**, and **Clear completed** to tidy up.
+5. Filter with **All / Active / Overdue / Done**, and **Clear completed** to tidy up.
 
 ## Notes & limitations
 

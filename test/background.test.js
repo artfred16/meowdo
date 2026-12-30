@@ -150,3 +150,138 @@ test("notification Snooze uses the chosen length, and its label follows a change
   const wait = env.data[KEY].todos[0].remindAt - Date.now();
   assert.ok(wait > 4.9 * 60000 && wait <= 5 * 60000);
 });
+
+/* ---------- several reminders at once ---------- */
+
+const chimes = (env) => env.calls.messages.filter((m) => m.cmd === "chime").length;
+const ringAll = async (env) => {
+  // Chrome delivers one event per alarm.
+  const names = [...env.alarms.values()].filter((a) => a.scheduledTime <= Date.now()).map((a) => a.name);
+  await Promise.all(names.map((name) => env.ctx.get("onAlarm")({ name })));
+  await settle();
+};
+const missed = (id, o) => task({ id, text: "Task " + id, remindAt: Date.now() - HOUR, ...o });
+
+test("regression: several missed reminders ring once, in one window", async () => {
+  const env = boot(stateWith(missed("a"), missed("b", { repeat: "daily" }), missed("c"), task({ id: "later", remindAt: Date.now() + HOUR })));
+  await settle();
+  await ringAll(env);
+  assert.equal(env.calls.windows.length, 1);
+  assert.deepEqual(new URL(env.calls.windows[0].url).searchParams.getAll("id"), ["a", "b", "c"]);
+  assert.ok(env.calls.windows[0].height > 232);
+  assert.equal(chimes(env), 1);
+  assert.equal(env.notes.size, 1);
+  const [note] = env.notes.values();
+  assert.equal(note.title, "3 reminders");
+  assert.equal(note.message, "Task a, Task b, Task c");
+  const [a, b, c, later] = env.data[KEY].todos;
+  assert.deepEqual([a.notified, c.notified, !!later.notified], [true, true, false]);
+  assert.ok(b.remindAt > Date.now());
+  assert.deepEqual([...env.alarms.keys()].sort(), ["remind:b", "remind:later"]);
+});
+
+test("one reminder still gets the same window and notification as before", async () => {
+  const env = boot(stateWith(missed("a")));
+  await settle();
+  await ringAll(env);
+  assert.deepEqual(JSON.parse(JSON.stringify(env.calls.windows)), [
+    { url: "chrome-extension://test/alert.html?id=a", type: "popup", width: 400, height: 232, focused: true }
+  ]);
+  assert.deepEqual([...env.notes.get("todo:a").buttons.map((b) => b.title)], ["Mark done", "Snooze 10 min"]);
+});
+
+test("a reminder that comes due while the window is open joins it", async () => {
+  const env = boot(stateWith(missed("a")));
+  await settle();
+  await ringAll(env);
+  const s = structuredClone(env.data[KEY]);
+  s.todos.push(missed("b"));
+  await write(env, s);
+  await settle();
+  await ringAll(env);
+  assert.equal(env.calls.windows.length, 1);
+  assert.deepEqual(env.session.ringing.rings.map((r) => r.id), ["a", "b"]);
+  assert.equal(env.calls.windowUpdates.at(-1)[1].focused, true);
+  assert.equal(chimes(env), 2); // it rang at another moment
+  assert.ok(env.notes.has("todo:b"));
+});
+
+test("once the window is closed, the next reminder opens a new one without the old tasks", async () => {
+  const env = boot(stateWith(missed("a")));
+  await settle();
+  await ringAll(env);
+  env.windows.clear();
+  const s = structuredClone(env.data[KEY]);
+  s.todos.push(missed("b"));
+  await write(env, s);
+  await settle();
+  await ringAll(env);
+  assert.equal(env.calls.windows.length, 2);
+  assert.ok(env.calls.windows[1].url.endsWith("?id=b"));
+  assert.deepEqual(env.session.ringing.rings.map((r) => r.id), ["b"]);
+});
+
+test("if the window can't open, several reminders get a notification each, with buttons", async () => {
+  const env = boot(stateWith(missed("a"), missed("b")));
+  env.fail.windows = true;
+  await settle();
+  await ringAll(env);
+  assert.deepEqual([...env.notes.keys()].sort(), ["todo:a", "todo:b"]);
+  assert.equal(chimes(env), 1);
+});
+
+test("the notification for several goes away once they are all done or deleted", async () => {
+  const env = boot(stateWith(missed("a"), missed("b")));
+  await settle();
+  await ringAll(env);
+  const s = structuredClone(env.data[KEY]);
+  s.todos[0].done = true;
+  await write(env, s);
+  await settle();
+  assert.equal(env.notes.size, 1);
+  s.todos.pop();
+  await write(env, s);
+  await settle();
+  assert.equal(env.notes.size, 0);
+});
+
+test("a reminder still rings when Chrome can't save", async () => {
+  const env = boot(stateWith(missed("a"), missed("b")));
+  await settle();
+  env.fail.set = "quota exceeded";
+  await ringAll(env);
+  await env.ctx.get("reconcile")();
+  assert.equal(env.calls.windows.length, 1);
+  assert.equal(chimes(env), 1);
+  assert.equal(env.alarms.size, 0); // or Chrome would fire them again at once, for ever
+});
+
+test("a notification button that couldn't be saved leaves the notification up", async () => {
+  const env = boot(stateWith(missed("a")));
+  await settle();
+  await ringAll(env);
+  env.fail.set = "quota exceeded";
+  await env.ctx.get("onButtonClicked")("todo:a", 0);
+  assert.ok(env.notes.has("todo:a"));
+  assert.ok(!env.data[KEY].todos[0].done);
+});
+
+test("a repeat counted from the finish rings once, then comes back after it is done", async () => {
+  const at = Date.now() - 1000;
+  const env = boot(stateWith(task({ remindAt: at, repeat: "custom", repeatEvery: 3, repeatUnit: "day", fromDone: true })));
+  await settle();
+  await env.ctx.get("onAlarm")({ name: "remind:a" });
+  await settle();
+  assert.match(env.notes.get("todo:a").message, /repeats 3 days after it’s done/);
+  assert.equal(env.alarms.size, 0);
+  await env.ctx.get("onButtonClicked")("todo:a", 1); // Snooze
+  await settle();
+  assert.ok(Math.abs(env.alarms.get("remind:a").scheduledTime - (Date.now() + 10 * 60000)) < 2000);
+  await env.ctx.get("onButtonClicked")("todo:a", 0); // Mark done
+  await settle();
+  const t = env.data[KEY].todos[0];
+  const days = (new Date(t.remindAt).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000;
+  assert.equal(Math.round(days), 3);
+  assert.equal(env.alarms.get("remind:a").scheduledTime, t.remindAt);
+  assert.equal(env.calls.windows.length, 1);
+});

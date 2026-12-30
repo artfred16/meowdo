@@ -4,6 +4,21 @@
   --muted: #6b7280;
   --line: #e5e7eb;
   --bg: #f6f7f9;
+  --card: #fff;
+  --fill: #2563eb;      /* under white text (backup.css) */
+  --danger: #d32222;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --accent: #93b8ff;
+    --text: #e6e9ef;
+    --muted: #a3abb9;
+    --line: #363d4a;
+    --bg: #14171d;
+    --card: #1b1f27;
+    --danger: #fca5a5;
+  }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -19,7 +34,7 @@ b, small { display: block; }
 small { font-size: 12px; }
 .coffee { display: block; margin-top: 4px; padding: 12px; border: 1px solid #e6c700; border-radius: 14px; background: #ffdd00; color: #1b1b1f; }
 .coffee:hover { background: #ffe433; }
-.links { margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; background: #fff; overflow: hidden; }
+.links { margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
 .links a { display: flex; justify-content: space-between; align-items: center; padding: 11px 14px; text-align: left; }
 .links a + a { border-top: 1px solid var(--line); }
 .links a:hover { background: var(--bg); }

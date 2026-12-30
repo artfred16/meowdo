@@ -130,37 +130,43 @@ async function main() {
   await shotPopup("reminder");
 
   await popup(state([
-    { id: "c1", text: "Change the cat litter", remindAt: at(3, 10), repeat: "none" },
+    { id: "c1", text: "Water the fern", remindAt: at(3, 10), repeat: "none" },
     { id: "c2", text: "Pay the rent", remindAt: at(0, 18), repeat: "monthly" }
   ], "home"));
-  await openEditor("Change the cat litter");
+  await openEditor("Water the fern");
   await evaluate(`
     const repeat = document.querySelector(".remind-repeat");
     repeat.value = "custom"; repeat.dispatchEvent(new Event("change"));
-    document.querySelector(".remind-every input").value = "2";
-    document.querySelector(".remind-every select").value = "week";
+    document.querySelector(".remind-every input").value = "3";
+    document.querySelector(".remind-every select").value = "day";
+    document.querySelector(".remind-from-done input").click();
     document.querySelector(".remind-actions .btn.primary").click(); await wait();`);
-  await openEditor("Change the cat litter");
+  await openEditor("Water the fern");
   await shotPopup("repeat");
 
-  // background.js opens this page in a 400×232 window, which leaves about 204px inside.
+  // background.js opens this page 400px wide and alertHeight(3) = 411 tall, less its title bar.
   await popup(state([
-    { id: "d1", text: "Call the dentist", remindAt: NOW.getTime(), notified: true, listId: "tasks" },
-    { id: "d2", text: "Water the plants", remindAt: at(3, 9, 41), repeat: "custom", repeatEvery: 3, repeatUnit: "day", listId: "home" }
+    { id: "d1", text: "Call the dentist", remindAt: at(0, 9), notified: true, listId: "tasks" },
+    { id: "d2", text: "Give Luna her vitamins", remindAt: at(1, 8), repeat: "daily", listId: "home" },
+    { id: "d3", text: "Water the plants", remindAt: at(0, 9, 30), repeat: "custom", repeatEvery: 3, repeatUnit: "day", fromDone: true, waiting: true, listId: "home" }
   ], "tasks"));
-  await open("alert.html?id=d1", 400, 204);
-  await shot("alert-once");
-  await open("alert.html?id=d2", 400, 204);
-  await evaluate(`document.querySelector("#snooze-for").value = "60";`);
-  await shot("alert-repeat");
+  await open("alert.html?id=d1&id=d2&id=d3", 400, 383);
+  await evaluate(`document.querySelectorAll(".snooze select")[2].value = "60";`);
+  await shot("alert");
 
+  // Dark, just after deleting a list through the menu.
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await popup(state([
-    ...["Pay the rent", "Change the cat litter", "Water the plants", "Fix the kitchen tap"].map((text, i) => ({ id: "e" + i, text, listId: "home" })),
-    ...["Send the monthly report", "Plan the team lunch", "Order new chairs"].map((text, i) => ({ id: "f" + i, text, listId: "work" })),
-    ...["Call the dentist", "Email the vet about Luna", "Book flights for the weekend", "Renew gym membership", "Buy cat food & litter"].map((text, i) => ({ id: "g" + i, text }))
-  ], "tasks"));
-  await open("backup.html", 440, 636);
-  await shot("backup");
+    { id: "e1", text: "Send the monthly report", remindAt: at(0, 16), listId: "tasks" },
+    { id: "e2", text: "Give Luna her vitamins", remindAt: at(0, 20), repeat: "daily", listId: "tasks" },
+    { id: "e3", text: "Book flights for the weekend", listId: "tasks" },
+    { id: "e4", text: "Water the plants", listId: "tasks" },
+    { id: "e5", text: "Fix the kitchen tap" },
+    { id: "e6", text: "Change the cat litter", remindAt: at(3, 10), repeat: "weekly" },
+    { id: "e7", text: "Order new chairs" }
+  ], "home"));
+  await evaluate(`for (const key of ["list-menu", "menu-delete", "menu-delete"]) { document.querySelector(\`[data-focus="\${key}"]\`).click(); await wait(); }`);
+  await shotPopup("undo");
 }
 
 let failed = false;

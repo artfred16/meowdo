@@ -44,8 +44,8 @@ invariants, see `CLAUDE.md`; for the user-facing overview, `README.md`.
 - In the worker, **never derive side effects ad hoc** — change storage and let `reconcile()`
   rebuild the badge and alarms. One code path keeps them from drifting.
 - A task's reminder is `{ remindAt: <epoch ms> | null, notified: bool }`. Setting/clearing a
-  reminder resets `notified` to `false`; the worker schedules an alarm only while
-  `!done && remindAt && !notified`.
+  reminder resets `notified` to `false`. `reminderDue(t)` says when the worker's alarm should ring,
+  or null; repeating tasks have their own rules there.
 
 ## Adding a feature
 
@@ -84,12 +84,12 @@ change, also load the unpacked extension
 1. **Add / complete / delete** — type a task + Enter (badge count goes up); click the circle to
    complete (drops to the bottom, struck through; badge down); the trash icon removes it.
 2. **Edit in place** — click a task's text, change it, Enter to save / Esc to cancel; clearing
-   the text deletes the task.
-3. **Filters** — All / Active / Done show the right subset with correct counts; the empty state
+   the text deletes the task. Undo brings back a deleted, emptied, cleared or moved task.
+3. **Filters** — All / Active / Overdue / Done show the right subset with correct counts; the empty state
    message matches the active filter.
 4. **Lists** — ＋ adds a list (and selects it); the dropdown switches scope; **All lists** shows
-   every task; ⋯ → Rename works; ⋯ → Delete asks once, then removes the list and its tasks; the
-   badge counts across all lists.
+   every task; ⋯ → Rename works; ⋯ → Delete asks once, then removes the list and its tasks, and
+   Undo brings them back; the badge counts across all lists.
 5. **Reminders** — bell → the preset dropdown (**In 30 minutes** / **1 hour** / **2 hours** /
    **This evening** / **Tomorrow**) updates the live "→ time" hint; **Custom…** reveals the
    date/time picker. Save; the chip shows the time (red when overdue); editing/clearing works.
@@ -99,13 +99,17 @@ change, also load the unpacked extension
    after). Snooze should re-open the alert after the chosen
    time, and the next notification button should show that same length. Set **Repeat → Every day** on a Custom
    time ~1 min out: after it fires, the chip shows tomorrow's time with ↻, and checking the task
-   off doesn't stop it from coming back.
+   off doesn't stop it from coming back. With **Count from the day I finish it** it stays overdue
+   until you check it off, and the chip then shows the next date counted from today. Set two for the same minute, or quit Chrome until both
+   have passed: they show in **one** window with one chime. Keep typing in another app while the
+   window opens: nothing may be marked done.
 6. **Persistence** — reopen the popup and reload the extension; tasks, lists, and reminders
    survive. A reminder set for a past minute (e.g. via DevTools) fires on the next worker start.
 7. **Privacy** — with DevTools open on the popup and the service worker, confirm **no network
    requests** are made.
 8. **Backup**: footer → Backup → export, delete a task, import the file: only that task comes back.
-9. **Keyboard**: Tab through the popup; every control shows a focus ring, Enter on a task opens
+9. **Dark mode**: switch the system to dark; popup, alert window, About and Backup follow.
+10. **Keyboard**: Tab through the popup; every control shows a focus ring, Enter on a task opens
    the editor, Esc closes editors and the ⋯ menu, and focus stays put after you complete a task.
 
 ## Tooling

@@ -25,7 +25,16 @@ function makeChrome() {
   const data = {};
   const alarms = new Map();
   const notes = new Map();
-  const calls = { windows: [], messages: [], badge: [], offscreenCreates: 0 };
+  const session = {};
+  const windows = new Map(); // open windows by id; delete one to "close" it
+  const calls = { windows: [], windowUpdates: [], messages: [], badge: [], offscreenCreates: 0 };
+  // Set to a message to make every storage.local.get / set fail the way Chrome does.
+  const fail = { get: null, set: null, windows: false };
+  // Chrome only exposes runtime.lastError while the callback runs.
+  const withError = (message, cb) => setImmediate(() => {
+    chrome.runtime.lastError = { message };
+    try { cb(); } finally { delete chrome.runtime.lastError; }
+  });
   // Per-call artificial latency for alarms.getAll, to provoke interleavings in race tests.
   const getAllDelays = [];
 
@@ -33,10 +42,12 @@ function makeChrome() {
     storage: {
       local: {
         get(key, cb) {
+          if (fail.get) return withError(fail.get, cb);
           const v = data[key] === undefined ? {} : { [key]: structuredClone(data[key]) };
           setImmediate(() => cb(v));
         },
         set(obj, cb) {
+          if (fail.set) return withError(fail.set, cb);
           const changes = {};
           for (const [k, v] of Object.entries(obj)) {
             changes[k] = { oldValue: data[k], newValue: structuredClone(v) };
@@ -44,6 +55,10 @@ function makeChrome() {
           }
           setImmediate(() => { if (cb) cb(); chrome.storage.onChanged.fire(changes, "local"); });
         }
+      },
+      session: {
+        async get(key) { return session[key] === undefined ? {} : { [key]: structuredClone(session[key]) }; },
+        async set(obj) { Object.assign(session, structuredClone(obj)); }
       },
       onChanged: event()
     },
@@ -87,10 +102,23 @@ function makeChrome() {
         chrome.offscreen.hasDoc = true;
       }
     },
-    windows: { async create(opts) { calls.windows.push(opts); return {}; } }
+    windows: {
+      async create(opts) {
+        if (fail.windows) throw new Error("no windows here");
+        calls.windows.push(opts);
+        const w = { id: 100 + calls.windows.length, state: "normal" };
+        windows.set(w.id, w);
+        return w;
+      },
+      async get(id) {
+        if (!windows.has(id)) throw new Error(`No window with id: ${id}.`);
+        return windows.get(id);
+      },
+      async update(id, opts) { calls.windowUpdates.push([id, opts]); }
+    }
   };
 
-  return { chrome, data, alarms, notes, calls, getAllDelays };
+  return { chrome, data, session, windows, fail, alarms, notes, calls, getAllDelays };
 }
 
 // Run the given extension scripts (relative to the repo root) in one shared context and

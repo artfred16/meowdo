@@ -17,6 +17,12 @@ let listMode = null;        // "add" | "rename" — the toolbar shows a name inp
 let menuOpen = false;       // the list ⋯ menu is open
 let confirmDeleteList = false;
 const selfWrites = new Set(); // serialized snapshots we wrote, so we can ignore their echoes
+const DRAFT_KEY = "draft";    // storage key for a half-typed new task; not task data, so not in `state`
+const UNDO_MS = 8000;
+let undoable = null;          // { mut, focus }: puts back what the bar is about, then focuses that control
+let undoTimer = null;
+let pressed = null;           // element under the held-down mouse button; renders wait for it
+let renderWaiting = false;
 
 // Static SVGs (no user data — safe as innerHTML).
 const SVG = {
@@ -39,6 +45,7 @@ function visibleTodos() {
   const f = state.settings.filter;
   let ts = scopeTodos();
   if (f === "active") ts = ts.filter((t) => !t.done);
+  else if (f === "overdue") ts = ts.filter((t) => isOverdue(t, Date.now()));
   else if (f === "done") ts = ts.filter((t) => t.done);
   // Active tasks first (newest on top), completed below (most recently done first).
   return ts.slice().sort((a, b) => {
@@ -77,27 +84,136 @@ function presetTomorrow() {
   return d.getTime();
 }
 
-// Mutate state, persist, re-render. The storage write echoes back via onChanged; we record
-// what we wrote so the listener can ignore our own change.
-async function commit(mut) {
-  mut(state);
-  selfWrites.add(JSON.stringify(normalize(state)));
-  await saveState(state);
-  render();
+// Shortened task text, for messages and button names.
+function brief(text) {
+  return text.length > 60 ? text.slice(0, 59).trimEnd() + "…" : text;
 }
+
+// Mutate state, persist, re-render. The storage write echoes back via onChanged; we record
+// what we wrote so the listener can ignore our own change. The write starts right away, because
+// the popup may be closing; only a second change waits for the first. Returns false if Chrome
+// couldn't save; the list then shows what is really stored.
+let committing = null;
+function commit(mut) {
+  const run = async () => {
+    let key = null;
+    let ok = true;
+    try {
+      mut(state);
+      key = JSON.stringify(normalize(state));
+      selfWrites.add(key);
+      await saveState(state);
+      if ($("#undo-bar").classList.contains("error")) hideBar();
+    } catch (e) {
+      ok = false;
+      selfWrites.delete(key);
+      state = await loadState().catch(() => state);
+      showBar("Couldn’t save that change. Your browser’s storage may be full.");
+    }
+    if (state) render();
+    return ok;
+  };
+  const p = committing ? committing.then(run) : run();
+  committing = p;
+  p.then(() => { if (committing === p) committing = null; });
+  return p;
+}
+
+/* ---------- the Undo bar ---------- */
+
+// Say what happened. With `undo` it offers Undo for a few seconds; without one it is
+// an error, and stays until a change is saved. `byKeyboard` moves the focus to Undo: the control
+// that was used is gone, and Tab would have to pass every task to get there in time.
+function showBar(text, undo = null, byKeyboard = false) {
+  undoable = undo;
+  const bar = $("#undo-bar");
+  bar.classList.toggle("error", !undo);
+  $("#undo-text").textContent = text;
+  $("#undo-btn").hidden = !undo;
+  bar.hidden = false;
+  announce(undo ? `${text} Undo is available.` : text);
+  if (undo && byKeyboard) $("#undo-btn").focus();
+  startUndoTimer();
+}
+
+function hideBar() {
+  const hadFocus = $("#undo-bar").contains(document.activeElement);
+  undoable = null;
+  clearTimeout(undoTimer);
+  $("#undo-bar").hidden = true;
+  if (hadFocus) $("#add-input").focus();
+}
+
+// Not while the pointer or the focus is on the bar.
+function startUndoTimer() {
+  clearTimeout(undoTimer);
+  if (!undoable) return;
+  undoTimer = setTimeout(() => {
+    if ($("#undo-bar").matches(":hover, :focus-within")) startUndoTimer();
+    else hideBar();
+  }, UNDO_MS);
+}
+
+// Emptied first, or the same message twice in a row is only read once.
+function announce(text) {
+  $("#announce").textContent = "";
+  requestAnimationFrame(() => { $("#announce").textContent = text; });
+}
+
+async function undo() {
+  const last = undoable;
+  if (!last) return;
+  hideBar();
+  if (!(await commit(last.mut))) { showBar("Couldn’t undo that. Try again.", last); return; }
+  announce("Undone.");
+  focusKey(last.focus);
+}
+
+// Take the tasks that match out of `s`. Returns [position, task] of each, for restoreTodos.
+function takeTodos(s, match) {
+  const removed = [];
+  s.todos.forEach((t, i) => { if (match(t)) removed.push([i, structuredClone(t)]); });
+  s.todos = s.todos.filter((t) => !match(t));
+  return removed;
+}
+
+// Into the tasks as they are by then, so anything changed meanwhile stays.
+function restoreTodos(s, removed) {
+  for (const [i, t] of removed) {
+    if (s.todos.some((x) => x.id === t.id)) continue;
+    const listGone = !s.lists.some((l) => l.id === t.listId);
+    s.todos.splice(i, 0, { ...t, listId: listGone ? s.lists[0].id : t.listId });
+  }
+}
+
+// Delete the tasks that match, and offer to put them back.
+async function removeTodos(match, message, byKeyboard) {
+  let removed = [];
+  const ok = await commit((s) => { removed = takeTodos(s, match); });
+  if (!ok || !removed.length) return;
+  showBar(message(removed.map(([, t]) => t)),
+    { mut: (s) => restoreTodos(s, removed), focus: "text:" + removed[0][1].id }, byKeyboard);
+}
+
+const deletedMessage = ([t]) => `Deleted “${brief(t.text)}”.`;
 
 /* ---------- mutations ---------- */
 
+// The list a new task goes to: the open one, or the first one under "All lists".
+function newTaskList(s) {
+  return s.lists.find((l) => l.id === s.settings.activeListId) || s.lists[0];
+}
+
 function addTodo(text) {
-  const lid = state.settings.activeListId === "all" ? state.lists[0].id : state.settings.activeListId;
-  commit((s) => {
+  return commit((s) => {
     s.todos.push({
-      id: uid(), text, done: false, listId: lid,
+      id: uid(), text, done: false, listId: newTaskList(s).id,
       createdAt: Date.now(), completedAt: null, remindAt: null, notified: false,
-      repeat: "none", repeatEvery: 1, repeatUnit: "day", repeatDay: null, snoozeUntil: null
+      repeat: "none", repeatEvery: 1, repeatUnit: "day", repeatDay: null, snoozeUntil: null,
+      fromDone: false, waiting: false, prevRemindAt: null
     });
-    // A new task is active, so under the "Done" filter it would vanish the moment it's added.
-    if (s.settings.filter === "done") s.settings.filter = "all";
+    // A new task is active, so under "Done" or "Overdue" it would vanish the moment it's added.
+    if (["done", "overdue"].includes(s.settings.filter)) s.settings.filter = "all";
   });
 }
 
@@ -108,21 +224,40 @@ function toggleDone(id) {
   });
 }
 
-function commitEdit(id, value) {
+function commitEdit(id, value, byKeyboard = false) {
   const text = value.trim();
   editId = null;
   // Clearing the text deletes the task (a familiar to-do convention).
+  if (!text) { removeTodos((t) => t.id === id, deletedMessage, byKeyboard); return; }
   commit((s) => {
-    if (!text) { s.todos = s.todos.filter((t) => t.id !== id); return; }
     const t = s.todos.find((x) => x.id === id);
     if (t) t.text = text;
   });
 }
 
-function deleteTodo(id) {
+function deleteTodo(id, byKeyboard) {
   if (editId === id) editId = null;
   if (remindId === id) remindId = null;
-  commit((s) => { s.todos = s.todos.filter((t) => t.id !== id); });
+  removeTodos((t) => t.id === id, deletedMessage, byKeyboard);
+}
+
+// Saves the text being edited too. An emptied one is left as it was: moving isn't deleting.
+async function moveTodo(id, listId, value) {
+  editId = null;
+  let from = null;
+  const ok = await commit((s) => {
+    const t = s.todos.find((x) => x.id === id);
+    if (!t) return;
+    t.text = value.trim() || t.text;
+    from = t.listId;
+    t.listId = listId;
+  });
+  if (!ok || !from) return;
+  const back = (s) => {
+    const t = s.todos.find((x) => x.id === id);
+    if (t && t.listId === listId && s.lists.some((l) => l.id === from)) t.listId = from;
+  };
+  showBar(`Moved to ${brief(state.lists.find((l) => l.id === listId).name)}.`, { mut: back, focus: "text:" + id });
 }
 
 function setReminder(id, ts, rule) {
@@ -132,9 +267,11 @@ function setReminder(id, ts, rule) {
     if (!t) return;
     // Saving the same time again (Feb 28, meant as the 31st) must not lose the day it aims for.
     const sameTime = t.remindAt && toLocalInput(t.remindAt) === toLocalInput(ts);
-    const monthly = repeatStep(rule.repeat, rule)[1] === "month";
+    // Counted from the finish, the day of the month is the one it's finished on.
+    const monthly = repeatStep(rule.repeat, rule)[1] === "month" && !rule.fromDone;
     const day = (sameTime && t.repeatDay) || new Date(ts).getDate();
-    Object.assign(t, rule, { remindAt: ts, repeatDay: monthly ? day : null, notified: false, snoozeUntil: null });
+    Object.assign(t, rule, { remindAt: ts, repeatDay: monthly ? day : null, notified: false, snoozeUntil: null,
+      waiting: false, prevRemindAt: null });
   });
 }
 
@@ -142,15 +279,15 @@ function clearReminder(id) {
   remindId = null;
   commit((s) => {
     const t = s.todos.find((x) => x.id === id);
-    if (t) { t.remindAt = null; t.repeat = "none"; t.notified = false; t.snoozeUntil = null; }
+    if (t) Object.assign(t, { remindAt: null, repeat: "none", notified: false, snoozeUntil: null,
+      fromDone: false, waiting: false, prevRemindAt: null });
   });
 }
 
-function clearDone() {
+function clearDone(byKeyboard) {
   const lid = state.settings.activeListId;
-  commit((s) => {
-    s.todos = s.todos.filter((t) => !(t.done && (lid === "all" || t.listId === lid)));
-  });
+  removeTodos((t) => clearable(t) && (lid === "all" || t.listId === lid),
+    (removed) => `Cleared ${removed.length} completed.`, byKeyboard);
 }
 
 function setFilter(f) { commit((s) => { s.settings.filter = f; }); }
@@ -174,15 +311,29 @@ function saveListName(value) {
   }
 }
 
-function deleteCurrentList() {
+async function deleteCurrentList(byKeyboard) {
   const lid = state.settings.activeListId;
   if (lid === "all" || state.lists.length <= 1) return;
-  menuOpen = false; confirmDeleteList = false;
-  commit((s) => {
-    s.lists = s.lists.filter((l) => l.id !== lid);
-    s.todos = s.todos.filter((t) => t.listId !== lid);
+  menuOpen = false; confirmDeleteList = false; remindId = null;
+  let at = -1;
+  let list = null;
+  let removed = [];
+  const ok = await commit((s) => {
+    at = s.lists.findIndex((l) => l.id === lid);
+    if (at < 0 || s.lists.length <= 1) return;
+    [list] = s.lists.splice(at, 1);
+    removed = takeTodos(s, (t) => t.listId === lid);
     s.settings.activeListId = s.lists[0].id;
   });
+  if (!ok || !list) return;
+  const back = (s) => {
+    if (!s.lists.some((l) => l.id === lid)) s.lists.splice(at, 0, list); // the list first, or its tasks have no home
+    restoreTodos(s, removed);
+    s.settings.activeListId = lid;
+  };
+  const n = removed.length;
+  showBar(`Deleted “${brief(list.name)}”${n ? ` and ${n} task${n === 1 ? "" : "s"}` : ""}.`,
+    { mut: back, focus: "list-select" }, byKeyboard);
 }
 
 /* ---------- rendering ---------- */
@@ -190,18 +341,33 @@ function deleteCurrentList() {
 // Every render rebuilds the controls, which would drop keyboard focus to <body> after each
 // action. Controls carry a stable `data-focus` key; refocus the matching one afterwards.
 function render() {
+  // Rebuilding between press and release would take the control away from under the mouse, and
+  // the click would be lost. It runs once the click has arrived.
+  if (pressed) { renderWaiting = true; return; }
+  renderWaiting = false;
   const active = document.activeElement;
-  const focusKey = active && active.dataset ? active.dataset.focus : null;
+  const key = active && active.dataset ? active.dataset.focus : null;
   renderSubtitle();
   renderToolbar();
+  renderAddField();
   renderFilters();
   renderList();
   renderFooter();
   const now = document.activeElement;
-  if (focusKey && (!now || now === document.body || !now.isConnected)) {
-    const el = document.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
-    (el || $("#add-input")).focus(); // fallback when the control is gone (e.g. task deleted)
-  }
+  if (key && (!now || now === document.body || !now.isConnected)) focusKey(key);
+}
+
+function focusKey(key) {
+  const el = document.querySelector(`[data-focus="${CSS.escape(key)}"]`);
+  (el || $("#add-input")).focus(); // fallback when the control is gone (e.g. task deleted)
+}
+
+// Under "All lists" the field says which list a new task goes to.
+function renderAddField() {
+  const all = state.settings.activeListId === "all";
+  const label = all ? `Add a task to ${newTaskList(state).name}` : "Add a task";
+  $("#add-input").placeholder = label + "…";
+  $("#add-input").setAttribute("aria-label", label);
 }
 
 function renderSubtitle() {
@@ -292,9 +458,9 @@ function renderListMenu() {
   del.textContent = confirmDeleteList
     ? (count ? `Delete list & ${count} task${count === 1 ? "" : "s"}?` : "Delete this list?")
     : "Delete list";
-  del.addEventListener("click", () => {
+  del.addEventListener("click", (e) => {
     if (!confirmDeleteList) { confirmDeleteList = true; render(); }
-    else deleteCurrentList();
+    else deleteCurrentList(e.detail === 0);
   });
 
   menu.append(rename, del);
@@ -308,9 +474,10 @@ function renderFilters() {
   const counts = {
     all: ts.length,
     active: ts.filter((t) => !t.done).length,
+    overdue: ts.filter((t) => isOverdue(t, Date.now())).length,
     done: ts.filter((t) => t.done).length
   };
-  for (const [key, label] of [["all", "All"], ["active", "Active"], ["done", "Done"]]) {
+  for (const [key, label] of [["all", "All"], ["active", "Active"], ["overdue", "Overdue"], ["done", "Done"]]) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "filter" + (state.settings.filter === key ? " active" : "");
@@ -334,6 +501,7 @@ function renderList() {
     const scoped = scopeTodos();
     if (!scoped.length) empty.textContent = "No tasks yet. Add one above ↑";
     else if (state.settings.filter === "active") empty.textContent = "Nothing left here — all done 🎉";
+    else if (state.settings.filter === "overdue") empty.textContent = "Nothing overdue.";
     else if (state.settings.filter === "done") empty.textContent = "No completed tasks yet.";
     else empty.textContent = "Nothing to show.";
     return;
@@ -354,12 +522,14 @@ function renderTodo(t) {
   const check = document.createElement("button");
   check.type = "button";
   check.className = "check";
-  check.setAttribute("aria-label", t.done ? "Mark not done" : "Mark done");
+  const name = brief(t.text);
+  check.setAttribute("aria-label", `${t.done ? "Mark not done" : "Mark done"}: ${name}`);
   check.dataset.focus = "check:" + t.id;
   check.innerHTML = t.done ? SVG.check : "";
   check.addEventListener("click", () => toggleDone(t.id));
 
   let textEl;
+  let moveSel = null;
   if (editId === t.id) {
     textEl = document.createElement("input");
     textEl.className = "todo-edit";
@@ -368,10 +538,15 @@ function renderTodo(t) {
     textEl.value = t.text;
     textEl.maxLength = 500;
     textEl.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") commitEdit(t.id, textEl.value);
-      else if (e.key === "Escape") { editId = null; render(); }
+      if (e.key === "Enter") commitEdit(t.id, textEl.value, true);
     });
-    textEl.addEventListener("blur", () => { if (editId === t.id) commitEdit(t.id, textEl.value); });
+    if (state.lists.length > 1) moveSel = renderMoveSelect(t, textEl);
+    li.addEventListener("keydown", (e) => { if (e.key === "Escape") { editId = null; render(); } });
+    // Going from the text to the list choice, or back, is still editing.
+    li.addEventListener("focusout", (e) => {
+      if (editId !== t.id || (e.relatedTarget && [textEl, moveSel].includes(e.relatedTarget))) return;
+      commitEdit(t.id, textEl.value);
+    });
     requestAnimationFrame(() => { textEl.focus(); textEl.select(); });
   } else {
     textEl = document.createElement("span");
@@ -396,13 +571,13 @@ function renderTodo(t) {
   if (t.remindAt) {
     const chip = document.createElement("button");
     chip.type = "button";
-    const overdue = !t.done && t.remindAt <= Date.now();
+    const overdue = isOverdue(t, Date.now());
     chip.className = "remind-chip" + (overdue ? " overdue" : "");
     const repeats = t.repeat !== "none";
     chip.className += repeats ? " repeats" : "";
-    chip.innerHTML = SVG.bell + `<span>${fmtRemind(t.remindAt)}</span>` + (repeats ? SVG.repeat : "");
+    chip.innerHTML = SVG.bell + `<span>${fmtRemind(shownTime(t))}</span>` + (repeats ? SVG.repeat : "");
     chip.title = repeats ? `Edit reminder (repeats ${repeatText(t)})` : "Edit reminder";
-    chip.setAttribute("aria-label", `${chip.title}: ${fmtRemind(t.remindAt)}`);
+    chip.setAttribute("aria-label", `${chip.title}: ${fmtRemind(shownTime(t))}${overdue ? ", overdue" : ""}, ${name}`);
     chip.dataset.focus = "remind:" + t.id;
     chip.addEventListener("click", () => { remindId = remindId === t.id ? null : t.id; editId = null; render(); });
     actions.append(chip);
@@ -412,7 +587,7 @@ function renderTodo(t) {
     bell.className = "row-btn remind";
     bell.innerHTML = SVG.bell;
     bell.title = "Set a reminder";
-    bell.setAttribute("aria-label", "Set a reminder");
+    bell.setAttribute("aria-label", `Set a reminder: ${name}`);
     bell.dataset.focus = "remind:" + t.id;
     bell.addEventListener("click", () => { remindId = remindId === t.id ? null : t.id; editId = null; render(); });
     actions.append(bell);
@@ -423,16 +598,43 @@ function renderTodo(t) {
   del.className = "row-btn delete";
   del.innerHTML = SVG.trash;
   del.title = "Delete task";
-  del.setAttribute("aria-label", "Delete task");
+  del.setAttribute("aria-label", `Delete task: ${name}`);
   del.dataset.focus = "del:" + t.id;
-  del.addEventListener("click", () => deleteTodo(t.id));
+  del.addEventListener("click", (e) => deleteTodo(t.id, e.detail === 0)); // 0: a key, not the mouse
   actions.append(del);
 
-  row.append(check, textEl, actions);
+  const main = document.createElement("div");
+  main.className = "todo-main";
+  main.append(textEl);
+  if (state.settings.activeListId === "all" && !moveSel) {
+    const where = document.createElement("span");
+    where.className = "todo-list-name";
+    where.textContent = state.lists.find((l) => l.id === t.listId).name;
+    main.append(where);
+  }
+
+  row.append(check, main, actions);
   li.append(row);
+  if (moveSel) {
+    const move = document.createElement("label");
+    move.className = "move-row";
+    move.append("List", moveSel);
+    li.append(move);
+  }
 
   if (remindId === t.id) li.append(renderRemindEditor(t));
   return li;
+}
+
+// The list choice under a task that is being edited. Choosing one moves the task at once.
+function renderMoveSelect(t, textEl) {
+  const select = document.createElement("select");
+  select.className = "remind-select move-list";
+  select.dataset.focus = "text:" + t.id;
+  for (const l of state.lists) select.append(option(l.id, l.name));
+  select.value = t.listId;
+  select.addEventListener("change", () => moveTodo(t.id, select.value, textEl.value));
+  return select;
 }
 
 // Quick reminder choices, plus a "Custom…" option that reveals the exact date/time picker.
@@ -488,6 +690,13 @@ function renderRemindEditor(t) {
   unitSel.value = t.repeat === "custom" ? t.repeatUnit : "week";
   every.append("Every", count, unitSel);
 
+  const fromDone = document.createElement("label");
+  fromDone.className = "remind-from-done";
+  const fromDoneBox = document.createElement("input");
+  fromDoneBox.type = "checkbox";
+  fromDoneBox.checked = t.fromDone;
+  fromDone.append(fromDoneBox, "Count from the day I finish it");
+
   const when = document.createElement("span");
   when.className = "remind-when";
 
@@ -499,7 +708,7 @@ function renderRemindEditor(t) {
   input.value = toLocalInput(editingExisting ? t.remindAt : presetIn1h());
   // Escape/close from anywhere in the editor returns focus to the row's bell/chip.
   select.dataset.focus = input.dataset.focus = repeatSel.dataset.focus = count.dataset.focus =
-    unitSel.dataset.focus = "remind:" + t.id;
+    unitSel.dataset.focus = fromDoneBox.dataset.focus = "remind:" + t.id;
 
   const presetFn = (key) => (REMIND_PRESETS.find((p) => p[0] === key) || [])[2];
 
@@ -520,6 +729,7 @@ function renderRemindEditor(t) {
     const custom = select.value === "custom";
     input.hidden = !custom;
     every.hidden = repeatSel.value !== "custom";
+    fromDone.hidden = repeatSel.value === "none";
     const ts = resolvedTs();
     when.textContent = ts ? "→ " + fmtRemind(ts) : "";
   }
@@ -544,7 +754,8 @@ function renderRemindEditor(t) {
     // empty or past value as a clear message, instead of Save silently doing nothing.
     if (select.value === "custom" && !input.reportValidity()) return;
     const ts = resolvedTs();
-    const rule = { repeat: repeatSel.value, repeatEvery: 1, repeatUnit: "day" };
+    const rule = { repeat: repeatSel.value, repeatEvery: 1, repeatUnit: "day",
+      fromDone: repeatSel.value !== "none" && fromDoneBox.checked };
     if (rule.repeat === "custom") {
       if (!count.reportValidity()) return;
       rule.repeatEvery = Number(count.value);
@@ -575,7 +786,7 @@ function renderRemindEditor(t) {
   actions.append(spacer, cancel);
 
   row.append(select, when);
-  box.append(row, input, repeatSel, every, actions);
+  box.append(row, input, repeatSel, every, fromDone, actions);
   box.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.stopPropagation(); remindId = null; render(); }
   });
@@ -585,7 +796,7 @@ function renderRemindEditor(t) {
 
 function renderFooter() {
   const lid = state.settings.activeListId;
-  const doneCount = state.todos.filter((t) => t.done && (lid === "all" || t.listId === lid)).length;
+  const doneCount = state.todos.filter((t) => clearable(t) && (lid === "all" || t.listId === lid)).length;
   const btn = $("#clear-done");
   if (doneCount) {
     btn.hidden = false;
@@ -617,17 +828,41 @@ function option(value, text) {
 
 /* ---------- wiring ---------- */
 
-$("#add-form").addEventListener("submit", (e) => {
+$("#add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("#add-input");
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
-  addTodo(text);
   input.focus();
+  saveDraft(""); // right away: the popup may be closing
+  if (await addTodo(text)) return;
+  if (!input.value) { input.value = text; saveDraft(text); } // not saved: don't make them type it again
 });
 
-$("#clear-done").addEventListener("click", clearDone);
+// The popup closes at any click outside it, so what is typed is kept with every key.
+function saveDraft(text) {
+  chrome.storage.local.set({ [DRAFT_KEY]: text }, () => void chrome.runtime.lastError); // best effort
+}
+$("#add-input").addEventListener("input", (e) => saveDraft(e.target.value));
+
+$("#clear-done").addEventListener("click", (e) => clearDone(e.detail === 0));
+$("#undo-btn").addEventListener("click", undo);
+
+// Renders wait while a mouse button is down (see render), until the click has been delivered.
+document.addEventListener("pointerdown", (e) => { pressed = e.target; }, true);
+function release() {
+  pressed = null;
+  if (renderWaiting) setTimeout(() => { if (renderWaiting) render(); });
+}
+// A dropdown is still open when the button comes up, and a render would close it. It's done when
+// something is chosen or the mouse moves over the rest of the popup again.
+const onSelect = (e) => pressed && pressed.closest("select") && e.target === pressed;
+document.addEventListener("pointerup", (e) => { if (!onSelect(e)) release(); }, true);
+document.addEventListener("pointermove", (e) => { if (pressed && !e.buttons && !onSelect(e)) release(); }, true);
+document.addEventListener("change", (e) => { if (onSelect(e)) release(); }, true); // a text field fires it on leaving
+for (const type of ["pointercancel", "keydown"]) document.addEventListener(type, release, true);
+window.addEventListener("blur", (e) => { if (e.target === window) release(); });
 
 // Escape closes the list menu (focus returns to the ⋯ button via render's data-focus restore).
 document.addEventListener("keydown", (e) => {
@@ -651,15 +886,31 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !changes[STORE_KEY]) return;
   const incoming = normalize(changes[STORE_KEY].newValue);
   const key = JSON.stringify(incoming);
-  if (selfWrites.has(key)) { selfWrites.delete(key); return; } // echo of our own write
+  if (selfWrites.has(key)) {   // echo of our own write
+    selfWrites.delete(key);
+    if (!committing) state = incoming; // the same, unless another write slipped in just before
+    return;
+  }
   state = incoming;
   if (!editId && !remindId && !listMode) render();
 });
 
 async function init() {
-  state = await loadState();
+  const input = $("#add-input");
+  try {
+    state = await loadState();
+  } catch {
+    showBar("Couldn’t open your tasks. Close Meowdo and open it again.");
+    return;
+  }
   render();
-  $("#add-input").focus();
+  input.focus();
+  chrome.storage.local.get(DRAFT_KEY, (res) => {
+    const draft = !chrome.runtime.lastError && res[DRAFT_KEY];
+    if (typeof draft !== "string" || input.value) return; // or typing has already started
+    input.value = draft.slice(0, input.maxLength);
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
 }
 
 init();

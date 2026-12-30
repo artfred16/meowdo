@@ -38,11 +38,11 @@ organize them into lists, see how many are left on the badge, and get optional r
 | File | Role | Key symbols |
 | --- | --- | --- |
 | `manifest.json` | MV3 manifest: name, the four permissions (`storage`, `alarms`, `notifications`, `offscreen`), `action` popup, `background` service worker. | — |
-| `store.js` | **Shared model + storage + reminder rules.** DOM-free; loaded by the popup, the alert window (`<script>`) and the worker (`importScripts`). One storage key; every read is normalized. The pure reminder helpers decide when a task fires and what firing/snoozing/completing does. | `STORE_KEY`, `normalize`, `loadState`, `saveState`, `uid`, `activeCount`, `REPEATS`, `SNOOZE_OPTIONS`, `repeatStep`, `repeatText`, `reminderDue`, `fireReminder`, `snoozeTodo`, `setDone`, `nextOccurrence`, `alignToRepeat` |
-| `popup.html/.css/.js` | **The surface.** Add/edit/complete/delete tasks, list switcher, filters, inline reminder editor (preset dropdown + Custom date/time). Mutates `state` and saves; never touches alarms/notifications. | `render`, `commit`, `renderTodo`, `renderRemindEditor`, `REMIND_PRESETS`, `renderToolbar` |
+| `store.js` | **Shared model + storage + reminder rules.** DOM-free; loaded by the popup, the alert window (`<script>`) and the worker (`importScripts`). One storage key; every read is normalized. The pure reminder helpers decide when a task fires and what firing/snoozing/completing does. | `STORE_KEY`, `normalize`, `loadState`, `saveState`, `uid`, `activeCount`, `REPEATS`, `SNOOZE_OPTIONS`, `repeatStep`, `repeatText`, `reminderDue`, `shownTime`, `isOverdue`, `clearable`, `fireReminder`, `snoozeTodo`, `setDone`, `nextOccurrence`, `nextAfterDone`, `alignToRepeat` |
+| `popup.html/.css/.js` | **The surface.** Add/edit/complete/delete tasks, list switcher, filters, inline reminder editor (preset dropdown + Custom date/time). Mutates `state` and saves; never touches alarms/notifications. | `render`, `commit`, `showBar`, `removeTodos`, `restoreTodos`, `deleteCurrentList`, `moveTodo`, `renderTodo`, `renderRemindEditor`, `REMIND_PRESETS`, `renderToolbar` |
 | `background.js` | **Service worker.** Reconciles side effects from storage: the toolbar **badge**, a `chrome.alarms` entry per pending reminder → `chrome.notifications` + a chime + an alert window, and clearing notifications of tasks that were completed elsewhere. Reconciles and its own writes are each serialized. | `reconcile`, `mutate`, `updateBadge`, `syncAlarms`, `clearStaleNotifications`, `onAlarm`, `chime`, `openAlert`, `onButtonClicked` |
 | `offscreen.html/.js` | **Audio-only offscreen document.** Synthesizes the reminder chime with the Web Audio API (no file shipped). The worker can't play sound itself, so it creates this and messages it. | `playChime` |
-| `alert.html/.css/.js` | **On-screen reminder alert.** A small focused popup window (`chrome.windows.create`, type `popup`) the worker opens when a reminder is due; Mark done / Snooze for a chosen length / Dismiss. Loads `store.js`. | `update`, `init` |
+| `alert.html/.css/.js` | **On-screen reminder alert.** A small focused popup window (`chrome.windows.create`, type `popup`) the worker opens when a reminder is due; Mark done / Snooze for a chosen length / Dismiss. Shows every reminder that rang together, one row each, and later ones join. Loads `store.js`. | `sync`, `addRow`, `update`, `quietDown`, `init` |
 | `icons/icon.svg`, `icon16.svg`, `render_icons.sh` | Vector icon source (cat-eared checkbox + amber bell) and its simplified 16px variant; the script renders the four PNGs (see `regenerate-icons`). | — |
 | `test/` | `chrome-stub.js` (in-memory `chrome.*` + vm loader), `*.test.js` (unit/regression), `e2e-popup.mjs` (headless Chrome). Dev-only, not shipped. | `makeChrome`, `loadScripts`, `settle` |
 | `backup.html/.css/.js` | **Backup page**, opened in a tab from the popup footer (a file picker can close the popup). Exports lists + tasks as JSON; import only adds what is missing and disarms reminders that already passed. | `makeBackup`, `parseBackup`, `mergeBackup` |
@@ -53,11 +53,17 @@ organize them into lists, see how many are left on the badge, and get optional r
 
 There is exactly **one source of truth**: the object under `chrome.storage.local["tally"]`,
 shaped `{ lists: [{id,name}], todos: [{id,text,done,listId,createdAt,completedAt,remindAt,
-notified,repeat,repeatEvery,repeatUnit,repeatDay,snoozeUntil}], settings: {activeListId, filter, snoozeMin} }`. `repeat` is one of
+notified,repeat,repeatEvery,repeatUnit,repeatDay,snoozeUntil,fromDone,waiting,prevRemindAt}], settings: {activeListId, filter, snoozeMin} }`. `repeat` is one of
 `REPEATS` (`"none"`, `"daily"`, `"weekdays"`, `"weekly"`, `"monthly"`, `"custom"` = every `repeatEvery` `repeatUnit`s); `repeatDay` is the day
 of the month a monthly one aims for (the 31st becomes the last day of a short month); `snoozeUntil` is a one-time snooze of
-a *repeating* reminder (one-offs just move `remindAt`). `normalize()` in `store.js` coerces whatever
+a *repeating* reminder (one-offs just move `remindAt`). `fromDone` makes a repeat count from the day the
+task is finished: it rings once, sets `waiting` and stays overdue; `setDone()` then moves `remindAt` to
+the next date and keeps the old one in `prevRemindAt`, for un-ticking. `normalize()` in `store.js` coerces whatever
 is read into this shape, so the rest of the code never guards against partial/legacy data.
+
+Two small keys sit beside it and hold no tasks: `chrome.storage.local["draft"]` (the half-typed new
+task; popup only, not in backups) and `chrome.storage.session["ringing"]` (`{ windowId, rings: [{id,
+at}] }`, what rang in the open alert window; written by the worker, read by that window).
 
 1. **Popup writes data only.** Every change goes through `commit(mut)` → mutate `state` →
    `saveState`. The popup has no knowledge of alarms or the badge.
@@ -65,13 +71,16 @@ is read into this shape, so the rest of the code never guards against partial/le
    `updateBadge()` (count of `!done`) + `syncAlarms()` (one alarm named `remind:<id>` per task
    whose `reminderDue(t)` is non-null, at that time; stale alarms cleared). Runs are chained, so
    an older snapshot can never re-create an alarm that a newer one cleared.
-3. **A reminder fires** → `onAlarm` re-reads the task and **ignores the alarm if it's stale**
-   (reminder cleared or moved later). Otherwise `fireReminder()` marks a one-off `notified`, or
+3. **A reminder fires** → `onAlarm` re-reads the tasks and fires **everything that is due**, so missed
+   reminders ring together and their other alarms find nothing left. It **ignores a stale alarm**
+   (reminder cleared or moved later). `fireReminder()` marks a one-off `notified`, or
    advances a repeating one to `nextOccurrence()` and reopens the task, so a worker restart can't
    double-fire. It saves, then raises **three cues**: a **chime** (offscreen document), an
    on-screen **alert window** (`openAlert` → `chrome.windows.create`), and a **notification**
    with **Mark done** / **Snooze** (for `settings.snoozeMin`) buttons. The notification buttons and the alert
-   window's buttons both just mutate storage (done / snooze), which re-reconciles. Chime and
+   window's buttons both just mutate storage (done / snooze), which re-reconciles. Several at once
+   get one window and one notification without buttons; if an alert window is still open, new ones
+   join it. Chime and
    alert are best-effort and fire-and-forget — they never block or break the notification path.
 4. **The popup stays live.** It also listens to `storage.onChanged` to re-render if a
    notification action changed data while it's open — but it ignores the echo of its **own**
@@ -92,7 +101,8 @@ while Chrome was closed is delivered on the next startup (`onStartup` → `recon
    guarantees (valid `listId`, boolean `done`, numeric-or-null `remindAt`) come from there.
 4. **`notified` gates re-notification.** A fired one-off reminder sets `notified = true`, and
    changing the time resets it to `false`. A repeating reminder instead advances `remindAt` past
-   now. `reminderDue()` is the single rule for what gets an alarm: never `notified`, and never
+   now, or sets `waiting` if it counts from the finish. Never `notified` on a repeating one: 1.2.0,
+   reading a newer backup, would not ring it again. `reminderDue()` is the single rule for what gets an alarm: never `notified`, and never
    `done` unless it repeats. Don't re-derive it elsewhere.
 5. **Permissions are minimal** (`storage`, `alarms`, `notifications`, `offscreen`). Each is
    justified in the Web Store listing; adding one means new review — don't add casually. The
@@ -148,6 +158,15 @@ set via `textContent` (never `innerHTML`), and match the surrounding comment den
   on Windows/Linux/macOS, but the *sound* varies (Windows plays one automatically, macOS depends
   on the per-app setting, Linux is often silent). The synthesized chime plays the same on all
   three, so it's the reliable audible cue.
+- **Renders wait for the mouse button.** Leaving a text field saves and re-renders; doing that between
+  press and release would lose the click, so `render()` waits while `pressed` is set.
+- **Saving can fail.** `saveState`/`loadState` reject on Chrome's error. `commit` then shows what is
+  really stored and says so; the worker rings anyway and remembers it in `rungUnsaved`.
+- **The alert window never focuses a button**, and ignores keys for its first second: it opens over
+  whatever the user is typing in.
+- **Colours are variables** in each stylesheet's `:root`, with a dark set under
+  `prefers-color-scheme`. `--blue` is a fill under white text, `--link` is blue text. All text keeps
+  4.5:1 in both, also under the mouse; `test/e2e-popup.mjs` measures it.
 - **Full re-render every change.** The popup re-renders the whole list on each mutation (it's a
   few dozen nodes). Inline editors (`editId`/`remindId`) and the list name input refocus via
   `requestAnimationFrame` after render.

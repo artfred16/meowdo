@@ -5,7 +5,28 @@
   --text: #1f2430;
   --muted: #6b7280;
   --line: #e5e7eb;
-  --ring: 0 0 0 2px #fff, 0 0 0 4px var(--blue);
+  --bg: #fff;
+  --hover: #f3f4f6;
+  --line-hover: #c9ced6;
+  --danger: #d32222;
+  --head: linear-gradient(135deg, var(--blue) 0%, var(--blue-dark) 100%);
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
+  --focus: var(--blue);
+}
+/* Same colours as popup.css. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --text: #e6e9ef;
+    --muted: #a3abb9;
+    --line: #363d4a;
+    --bg: #1b1f27;
+    --hover: #2a303b;
+    --line-hover: #5b6474;
+    --danger: #fca5a5;
+    --head: linear-gradient(135deg, #1e40af 0%, #172554 100%);
+    --focus: #93b8ff;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -13,14 +34,22 @@
 html, body {
   margin: 0; height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  color: var(--text); background: #fff;
+  color: var(--text); background: var(--bg);
 }
-body { display: flex; flex-direction: column; }
+.alert { display: flex; flex-direction: column; height: 100%; }
+.alert:focus { outline: none; } /* it only holds the focus until Tab */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+
+.reminders { flex: 1; min-height: 0; overflow: auto; }
+.reminder { display: flex; flex-direction: column; height: 100%; }
+.reminder:focus { outline: none; }
+.alert-error { margin: 0; padding: 10px 16px; font-size: 12.5px; font-weight: 600; color: var(--danger); border-bottom: 1px solid var(--line); }
+.alert-error:empty { display: none; }
 
 .alert-header {
   display: flex; align-items: center; gap: 8px;
   padding: 12px 16px; font-size: 13px; font-weight: 650; letter-spacing: .2px;
-  color: #fff; background: linear-gradient(135deg, var(--blue) 0%, var(--blue-dark) 100%);
+  color: #fff; background: var(--head);
 }
 .alert-icon { font-size: 16px; }
 
@@ -33,20 +62,30 @@ body { display: flex; flex-direction: column; }
 }
 .btn {
   padding: 8px 14px; font-size: 13px; font-weight: 600; font-family: inherit;
-  border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--text); cursor: pointer;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); cursor: pointer;
 }
-.btn:hover { border-color: #c9ced6; }
+.btn:hover { border-color: var(--line-hover); }
 .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 .btn.primary:hover { background: var(--blue-dark); }
 .btn.ghost { border: none; color: var(--muted); margin-left: auto; }
-.btn.ghost:hover { color: var(--text); background: #f3f4f6; }
+.btn.ghost:hover { color: var(--text); background: var(--hover); }
 /* Snooze and its length read as one control. */
 .snooze { display: flex; }
 .snooze .btn { border-radius: 8px 0 0 8px; }
 .snooze select {
   margin-left: -1px; padding: 0 6px; font: inherit; font-size: 13px; color: var(--text);
-  border: 1px solid var(--line); border-radius: 0 8px 8px 0; background: #fff; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 0 8px 8px 0; background: var(--bg); cursor: pointer;
 }
 .snooze select:focus-visible { outline: none; box-shadow: var(--ring); position: relative; }
 .snooze .btn:focus-visible { position: relative; }
 .btn:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* Several reminders: each one as tall as it needs, one under the other. */
+.several .reminder { height: auto; }
+.several .reminder + .reminder { border-top: 1px solid var(--line); }
+.several .alert-body { padding: 12px 16px 0; overflow: visible; }
+.several .alert-task { font-size: 14px; }
+.several .alert-meta { margin-top: 4px; }
+.several .alert-actions { padding: 10px 16px 12px; border-top: none; }
+.several .btn { padding: 6px 12px; }
+.several .reminder:focus-visible { box-shadow: inset 3px 0 0 var(--focus); }

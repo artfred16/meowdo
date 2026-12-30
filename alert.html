@@ -7,22 +7,32 @@
   <title>Reminder</title>
 </head>
 <body>
-  <header class="alert-header">
-    <span class="alert-icon" aria-hidden="true">⏰</span>
-    <span>Reminder</span>
-  </header>
-  <main class="alert-body">
-    <p class="alert-task" id="task"></p>
-    <p class="alert-meta" id="meta"></p>
-  </main>
-  <footer class="alert-actions">
-    <button type="button" class="btn primary" id="done">Mark done</button>
-    <span class="snooze">
-      <button type="button" class="btn" id="snooze">Snooze</button>
-      <select id="snooze-for" aria-label="Snooze for"></select>
-    </span>
-    <button type="button" class="btn ghost" id="dismiss">Dismiss</button>
-  </footer>
+  <!-- Takes the focus when the window opens, so that no button has it. -->
+  <div class="alert" id="alert" role="alertdialog" aria-labelledby="title" aria-describedby="task meta" tabindex="-1">
+    <header class="alert-header">
+      <span class="alert-icon" aria-hidden="true">⏰</span>
+      <span id="title">Reminder</span>
+    </header>
+    <p class="alert-error" id="error" role="alert"></p>
+    <div class="reminders" id="reminders">
+      <!-- The first reminder. More of them get a copy each (alert.js). -->
+      <section class="reminder" role="group" tabindex="-1">
+        <div class="alert-body">
+          <p class="alert-task" id="task"></p>
+          <p class="alert-meta" id="meta"></p>
+        </div>
+        <footer class="alert-actions">
+          <button type="button" class="btn primary" id="done">Mark done</button>
+          <span class="snooze">
+            <button type="button" class="btn" id="snooze">Snooze</button>
+            <select id="snooze-for" aria-label="Snooze for"></select>
+          </span>
+          <button type="button" class="btn ghost" id="dismiss">Dismiss</button>
+        </footer>
+      </section>
+    </div>
+    <p class="sr-only" id="announce" role="status"></p>
+  </div>
 
   <script src="store.js"></script>
   <script src="alert.js"></script>

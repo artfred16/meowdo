@@ -23,5 +23,3 @@ html, body { margin: 0; background: #fff; }
 }
 .shot img { display: block; width: 100%; }
 .shot.alert { width: 512px; border-radius: 14px; }
-.shot.page { width: 500px; }
-.stack { flex: none; display: flex; flex-direction: column; gap: 36px; }

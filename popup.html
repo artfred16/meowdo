@@ -33,6 +33,13 @@
     <ul class="todo-list" id="todo-list"></ul>
     <p class="empty" id="empty" hidden></p>
 
+    <!-- "Deleted. Undo", or that saving failed. Announced through #announce, which must always be there. -->
+    <div class="undo-bar" id="undo-bar" hidden>
+      <span id="undo-text"></span>
+      <button type="button" id="undo-btn" aria-describedby="undo-text">Undo</button>
+    </div>
+    <p class="sr-only" id="announce" role="status"></p>
+
     <footer class="app-footer">
       <div class="foot-row">
         <button type="button" class="link-btn" id="clear-done" hidden></button>

@@ -198,3 +198,179 @@ test("snoozeTodo uses the chosen length", () => {
   S("snoozeTodo")(t, 1000, 60);
   assert.equal(t.remindAt, 1000 + 3600000);
 });
+
+/* ---------- 1.3.0 ---------- */
+
+// Exactly what 1.2.0 writes. Data from it must come through untouched.
+const FROM_1_2_0 = {
+  lists: [{ id: "tasks", name: "Tasks" }, { id: "w", name: "Work" }],
+  todos: [
+    { id: "a", text: "Feed Luna", done: true, listId: "tasks", createdAt: 1, completedAt: 9, remindAt: 1800000000000,
+      notified: false, repeat: "custom", repeatEvery: 2, repeatUnit: "month", repeatDay: 31, snoozeUntil: null },
+    { id: "b", text: "Report", done: false, listId: "w", createdAt: 2, completedAt: null, remindAt: 1700000000000,
+      notified: true, repeat: "none", repeatEvery: 1, repeatUnit: "day", repeatDay: null, snoozeUntil: null }
+  ],
+  settings: { activeListId: "all", filter: "done", snoozeMin: 60 }
+};
+
+// What 1.3.0 adds to every task.
+const NEW_FIELDS = { fromDone: false, waiting: false, prevRemindAt: null };
+
+test("normalize: data saved by 1.2.0 loads unchanged, and its repeats keep their schedule", () => {
+  const todos = FROM_1_2_0.todos.map((t) => ({ ...t, ...NEW_FIELDS }));
+  assert.deepEqual(JSON.parse(JSON.stringify(S("normalize")(structuredClone(FROM_1_2_0)))), { ...FROM_1_2_0, todos });
+});
+
+test("normalize: the overdue filter is remembered", () => {
+  assert.equal(S("normalize")({ settings: { filter: "overdue" } }).settings.filter, "overdue");
+});
+
+test("regression: clearing completed keeps a repeating task that will come back", () => {
+  const clearable = S("clearable");
+  assert.equal(clearable(todo({ done: true, repeat: "daily", remindAt: 500 })), false);
+  assert.equal(clearable(todo({ done: true })), true);
+  assert.equal(clearable(todo({ done: true, remindAt: 500 })), true);          // a one-off won't ring once done
+  assert.equal(clearable(todo({ done: true, repeat: "daily" })), true);         // nothing left to bring it back
+  assert.equal(clearable(todo({ remindAt: 500 })), false);
+});
+
+test("isOverdue: open, with a shown reminder time that has passed", () => {
+  const overdue = (o) => S("isOverdue")(todo(o), 1000);
+  assert.equal(overdue({ remindAt: 900 }), true);
+  assert.equal(overdue({ remindAt: 900, notified: true }), true);
+  assert.equal(overdue({ remindAt: 1100 }), false);
+  assert.equal(overdue({ remindAt: 900, done: true }), false);
+  assert.equal(overdue({}), false);
+  // A repeating task that rang has moved on to its next date, so it isn't overdue.
+  const t = todo({ remindAt: local(2026, 12, 15), repeat: "daily" });
+  const now = local(2026, 12, 18, 12);
+  S("fireReminder")(t, now);
+  assert.equal(S("isOverdue")(t, now), false);
+});
+
+test("regression: a failed save or load is reported, not swallowed", async () => {
+  const env = makeChrome();
+  const c = loadScripts(["store.js"], env.chrome);
+  env.fail.set = "Resource::kQuotaBytes quota exceeded";
+  await assert.rejects(c.get("saveState")({}), /quota/);
+  env.fail.get = "broken";
+  await assert.rejects(c.get("loadState")(), /broken/);
+});
+
+/* ---------- repeats counted from the day the task is finished ---------- */
+
+const afterDone = (o) => todo({ repeat: "custom", repeatEvery: 3, repeatUnit: "day", fromDone: true, ...o });
+
+test("fromDone: finishing early, on the day or late counts from the day it is finished", () => {
+  const due = local(2027, 1, 15, 9, 30); // a Friday
+  const finish = (now) => { const t = afterDone({ remindAt: due }); S("setDone")(t, true, now); return t.remindAt; };
+  assert.equal(finish(local(2027, 1, 13, 20)), local(2027, 1, 16, 9, 30));
+  assert.equal(finish(local(2027, 1, 15, 9, 31)), local(2027, 1, 18, 9, 30));
+  assert.equal(finish(local(2027, 1, 21, 23, 59)), local(2027, 1, 24, 9, 30));
+  assert.equal(finish(local(2027, 1, 22, 0, 1)), local(2027, 1, 25, 9, 30));
+});
+
+test("fromDone: every kind of repeat, and the time of day survives the DST change", () => {
+  const next = (o, now) => { const t = afterDone({ remindAt: local(2027, 1, 4), ...o }); S("setDone")(t, true, now); return t.remindAt; };
+  const wed = local(2027, 1, 6, 14);
+  assert.equal(next({ repeat: "daily" }, wed), local(2027, 1, 7));
+  assert.equal(next({ repeat: "weekly" }, wed), local(2027, 1, 13));
+  assert.equal(next({ repeat: "weekdays" }, local(2027, 1, 8, 14)), local(2027, 1, 11)); // Friday → Monday
+  assert.equal(next({ repeatEvery: 2, repeatUnit: "week" }, wed), local(2027, 1, 20));
+  assert.equal(next({ repeatEvery: 1 }, local(2027, 3, 13, 14)), local(2027, 3, 14)); // US spring-forward day
+});
+
+test("fromDone: months end where the month does, and count from the day of the last finish", () => {
+  const t = afterDone({ repeat: "monthly", remindAt: local(2027, 1, 20) });
+  S("setDone")(t, true, local(2027, 1, 31, 18));
+  assert.equal(t.remindAt, local(2027, 2, 28));
+  S("fireReminder")(t, t.remindAt + 500);
+  S("setDone")(t, true, local(2027, 3, 2, 8));
+  assert.equal(t.remindAt, local(2027, 4, 2));
+  const leap = afterDone({ repeatUnit: "month", remindAt: local(2027, 11, 1) });
+  S("setDone")(leap, true, local(2027, 11, 30, 18));
+  assert.equal(leap.remindAt, local(2028, 2, 29));
+});
+
+test("fromDone: it rings once, then waits, overdue, until it is finished", () => {
+  const at = local(2027, 1, 15);
+  const t = afterDone({ remindAt: at });
+  assert.equal(S("reminderDue")(t), at);
+  S("fireReminder")(t, at + 500);
+  assert.equal(t.remindAt, at);
+  assert.equal(S("reminderDue")(t), null);
+  assert.equal(S("isOverdue")(t, at + 500), true);
+  assert.equal(t.notified, false); // 1.2.0 would never ring a repeating task again with this on
+  S("setDone")(t, true, local(2027, 1, 16));
+  assert.equal(S("reminderDue")(t), local(2027, 1, 19));
+  assert.equal(S("clearable")(t), false);
+  S("fireReminder")(t, local(2027, 1, 19) + 500); // comes back
+  assert.deepEqual([t.done, t.completedAt, S("reminderDue")(t)], [false, null, null]);
+});
+
+test("fromDone: a snooze rings again, isn't overdue meanwhile, and doesn't move the time of day", () => {
+  const at = local(2027, 1, 15);
+  const t = afterDone({ remindAt: at });
+  S("fireReminder")(t, at + 500);
+  S("snoozeTodo")(t, at + 60000, 180);
+  const until = at + 60000 + 180 * 60000;
+  assert.equal(S("reminderDue")(t), until);
+  assert.equal(S("shownTime")(t), until);
+  assert.equal(S("isOverdue")(t, at + 120000), false);
+  S("fireReminder")(t, until);
+  assert.equal(S("reminderDue")(t), null);
+  assert.equal(S("shownTime")(t), at);
+  S("snoozeTodo")(t, until, 10);
+  S("setDone")(t, true, until + 5000);
+  assert.equal(t.snoozeUntil, null);
+  assert.equal(t.remindAt, local(2027, 1, 18));
+});
+
+test("fromDone: un-ticking puts the old date back, without ringing for one that passed", () => {
+  const due = local(2027, 1, 15);
+  const early = afterDone({ remindAt: due });
+  S("setDone")(early, true, local(2027, 1, 13));
+  S("setDone")(early, false, local(2027, 1, 13, 10));
+  assert.deepEqual([early.remindAt, early.prevRemindAt, S("reminderDue")(early)], [due, null, due]);
+
+  const late = afterDone({ remindAt: due });
+  S("fireReminder")(late, due + 500);
+  S("setDone")(late, true, local(2027, 1, 16));
+  S("setDone")(late, false, local(2027, 1, 16, 10));
+  assert.deepEqual([late.remindAt, S("reminderDue")(late), S("isOverdue")(late, local(2027, 1, 16, 10))], [due, null, true]);
+
+  // Done twice (the popup and a notification button): the first one counts.
+  const twice = afterDone({ remindAt: due });
+  S("setDone")(twice, true, local(2027, 1, 13));
+  S("setDone")(twice, true, local(2027, 1, 14));
+  assert.equal(twice.remindAt, local(2027, 1, 16));
+  S("setDone")(twice, false, local(2027, 1, 14));
+  assert.equal(twice.remindAt, due);
+});
+
+test("a repeat on a fixed schedule ignores when the task is finished", () => {
+  const t = todo({ remindAt: local(2027, 1, 15), repeat: "custom", repeatEvery: 3, repeatUnit: "day" });
+  S("setDone")(t, true, local(2027, 1, 13));
+  assert.equal(t.remindAt, local(2027, 1, 15));
+});
+
+test("normalize: the fromDone fields are kept only where they mean something", () => {
+  const s = S("normalize")({ todos: [
+    afterDone({ remindAt: 5, waiting: true, prevRemindAt: 4 }),
+    todo({ fromDone: true, waiting: true, prevRemindAt: 4 }),
+    afterDone({ fromDone: "yes", waiting: true, prevRemindAt: 4 }),
+    afterDone({ prevRemindAt: NaN })
+  ] });
+  assert.deepEqual(s.todos.map((t) => [t.fromDone, t.waiting, t.prevRemindAt]),
+    [[true, true, 4], [false, false, null], [false, false, null], [true, false, null]]);
+});
+
+test("repeatText says when a repeat counts from the finish", () => {
+  const text = (o) => S("repeatText")(afterDone(o));
+  assert.equal(text(), "3 days after it’s done");
+  assert.equal(text({ repeatEvery: 1, repeatUnit: "month" }), "1 month after it’s done");
+  assert.equal(text({ repeat: "daily" }), "1 day after it’s done");
+  assert.equal(text({ repeat: "weekly" }), "1 week after it’s done");
+  assert.equal(text({ repeat: "monthly" }), "1 month after it’s done");
+  assert.equal(text({ repeat: "weekdays" }), "the next weekday after it’s done");
+});

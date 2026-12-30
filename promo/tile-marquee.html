@@ -22,6 +22,7 @@
   .popup { width: 360px; background: #fff; border-radius: 16px; overflow: hidden; zoom: 1.18;
            color: var(--text); /* don't inherit the tile's white text */
            box-shadow: 0 40px 90px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.22); }
+  .popup .todo-text { flex: 1; }
   .popup .todo-list { max-height: none; overflow: visible; }
   .popup :focus { outline: none !important; box-shadow: none !important; }
 </style></head><body>
@@ -49,6 +50,7 @@
         <div class="filters">
           <button class="filter active">All <span class="n">3</span></button>
           <button class="filter">Active <span class="n">2</span></button>
+          <button class="filter">Overdue <span class="n">0</span></button>
           <button class="filter">Done <span class="n">1</span></button>
         </div>
         <ul class="todo-list">

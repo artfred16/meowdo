@@ -5,6 +5,7 @@ by the dashboard tab they live under.
 
 > **Privacy policy is published** (canonical source: `docs/PRIVACY.md`):
 > **https://gist.github.com/artfred16/7ac21501c89f00c14761b3ab7dc42de3**
+> **1.3.0 changes it** (half-typed task, deleted tasks), so update the gist with that release.
 > If you edit `docs/PRIVACY.md`, update the gist: `gh gist edit 7ac21501c89f00c14761b3ab7dc42de3 docs/PRIVACY.md`
 
 ---
@@ -44,8 +45,9 @@ Meowdo is a private to-do list in your browser toolbar. Open it, type a task and
 
 LISTS
 • Make as many lists as you like (Work, Home, Shopping…) and switch between them, or see them all at once
-• Filter by All, Active or Done
-• Click a task to change its text
+• Filter by All, Active, Overdue or Done
+• Click a task to change its text or move it to another list
+• Deleted something by mistake? Undo brings back a task, or a whole list with its reminders
 • The number on the toolbar icon counts what is left in all your lists
 
 REMINDERS (optional)
@@ -53,16 +55,23 @@ REMINDERS (optional)
 • When it's due, you get a notification, an alert window and a chime
 • Mark it done right from the alert, or snooze it for 5 minutes up to a day
 • If the browser was closed at that time, the alert appears when you open it again
+• Missed several? They share one window and one chime
 
 REPEAT
 • Repeat every day, on weekdays, every week or every month
 • Or choose your own: every 1 to 99 days, weeks or months
 • What you checked off comes back when it's due again
+• Or count from the day you finish it: "3 days after I finish it", not "every 3 days"
 
 BACKUP
 • Save all your to-dos to a file, and import it later or on another computer
 • Importing only adds what is missing
 • Removing Meowdo from the browser deletes your tasks, so save a backup first
+
+EASY TO USE
+• Follows your system's light or dark mode, with text that is easy to read in both
+• Works with the keyboard and with screen readers
+• A half-typed task is still there when you open Meowdo again
 
 PRIVATE
 • No account, no servers, no ads, no tracking
@@ -72,13 +81,15 @@ PRIVATE
 
 **Screenshots** (at most 5, 1280×800). Made by `promo/shoot.sh` from the really running extension.
 Remove the old ones, then upload in this order:
-1. `dist/promo/screenshot-01.png`: the popup, with tasks to do and done.
-2. `dist/promo/screenshot-02.png`: setting a reminder for in 30 minutes.
-3. `dist/promo/screenshot-03.png`: a reminder that repeats every 2 weeks.
-4. `dist/promo/screenshot-04.png`: two alert windows, with different snooze times.
-5. `dist/promo/screenshot-05.png`: the Backup page.
+1. `screenshot-01.png`: the popup, with tasks to do and done.
+2. `screenshot-02.png`: setting a reminder for in 30 minutes.
+3. `screenshot-03.png`: a reminder that repeats 3 days after the task is finished.
+4. `screenshot-04.png`: three missed reminders in one alert window.
+5. `screenshot-05.png`: dark mode, just after deleting a list, with Undo.
 
-**Small promo tile** (440×280, optional) and **Marquee** (1400×560, optional): `dist/promo/tile-*.png`. No change for 1.2.0.
+They are in `dist/promo/`, and for 1.3.0 also in `dist/store-upload-1.3.0/` as `2-screenshot-1.png` to `-5.png`.
+
+**Small promo tile** (440×280, optional) and **Marquee** (1400×560, optional): `dist/promo/tile-*.png`. For 1.3.0 only the marquee changes: it shows the Overdue filter.
 
 ---
 
@@ -185,4 +196,4 @@ No
 | Permission justifications | one per permission | ✓ (4) |
 | Privacy policy URL | required | ✓ published (gist) |
 | Visibility / Pricing / Regions | required | Public / Free / All |
-| Package (.zip) | ≤ allowed size | `dist/meowdo-v1.2.0.zip` |
+| Package (.zip) | ≤ allowed size | `dist/meowdo-v1.3.0.zip` |
